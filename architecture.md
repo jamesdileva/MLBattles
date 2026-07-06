@@ -260,3 +260,32 @@ Sprint 4: Visual Assembly, HUD Overlays & Stream Pipeline (Duration: 2 Weeks)
         Develop a custom interface layer using OBS studio or dynamic browser overlays to show fighter stats, odds counters, and current live chat wagers on stream.
 
         Deploy the automated queue manager to load up consecutive model pairs continuously without requiring manual human oversight.
+
+
+
+Sprint 5 (New High-Value Core): The Matchmaking Queue & Engine Bridge – Managing multiple chatters typing !spawn, holding them in a thread-safe Python queue, and feeding the next pair into the Sprint 4 rendering loop automatically.
+
+Sprint 6 (Persistence): Global Leaderboards & Database W/L Records – Tracking combat results, writing match history to SQLite, rewarding winners with points, and adding chat commands like !leaderboard and !stats.
+
+🚧 CURRENT: Sprint 4 – The Intelligence Layer & Model IntegrationFocus: Replacing random inputs with actual awareness and machine learning policies.Task 
+4.1: Proximity Vector Logic (The Heuristic Brain): Before we hook up complex ML models, we need to give them basic "eyes." We will write a lightweight algorithm calculating the distance ($X$ and $Y$ delta) between the two fighters so they know how to walk toward each other and strike when in range.Task 
+4.2: The OpenAI Gym / Farama Wrapper: We must wrap our Pygame simulate_match loop into a standard reinforcement learning environment so training libraries can interact with it.Task 
+4.3: Training & Model Payload Integration: Implementing PPO (Proximal Policy Optimization) using Stable-Baselines3 to actually train the agents. Then, we write the loader to inject those saved .npy or .zip brain files into the Pygame fighters based on their database configurations.
+
+📅 UPCOMING: 
+Sprint 5 – The Broadcast Engine & Live QueueingFocus: Creating a seamless, hands-free viewing experience for your Twitch audience.Task 5.1: The Production Matchmaker: Finalizing queue_manager.py to seamlessly cycle back-to-back matches without crashing, automatically handling the transitions from Standby -> Match -> KO -> Standby.
+Task 5.2: Automated Wager Resolution: Upgrading the !gamble command. Instead of a 50/50 coin flip, chatters will bet on which fighter will win the live match. The engine must track these bets and automatically distribute point payouts when the KO is registered.
+Task 5.3: Stream UI & Visual Polish: Swapping out the basic neon rectangles for actual sprite sheets (if desired), adding particle effects for hits, and polishing the Pygame window so it looks like a clean, professional OBS source.
+
+📅 UPCOMING: Sprint 6 – Persistence, Metagame & LeaderboardsFocus: Giving chatters a reason to keep coming back and grinding their agents.
+Task 6.1: Combat History Logging: Writing every match result (Winner, Loser, Damage Dealt, Match Duration) to the SQLite database.
+Task 6.2: ELO / Matchmaking Rating: Implementing a ranking system so high-tier VIP fighters get matched against each other, rather than stomping brand-new viewers.
+Task 6.3: Community Chat Hooks: Adding commands like !leaderboard to show the top 5 fighters in chat, and !stats <username> so viewers can check their agent's all-time win/loss ratio.
+
+📅 UPCOMING: Sprint 7 – The "Chaos Director" InteractivityFocus: Pushing the boundaries of viewer interactivity and stream monetization.
+Task 7.1: Mid-Match Chat Interventions: Allowing viewers to spend points (or Bits/Donations via webhooks) to drop items, health packs, or stage hazards (like a laser sweep) directly into the Pygame window while a fight is happening.
+Task 7.2: The "Boss Fight" Mode: A specialized arena mode where the chat teams up, sending multiple grunt agents at once to try and take down a massive, overpowered neural-net Boss.
+
+📅 UPCOMING: Sprint 8 – Full Automation & 24/7 DeploymentFocus: Server stability and continuous operation.
+Task 8.1: Unattended Operations: Error handling and auto-restarting scripts so the stream can run overnight without you sitting at the keyboard.
+Task 8.2: Cloud/Dedicated Rig Migration: Ensuring the database, FastAPI, and Pygame renderer are packaged neatly so they can be moved to a dedicated streaming PC or cloud instance if needed.

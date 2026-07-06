@@ -1,0 +1,195 @@
+import pygame
+import numpy as np
+
+class EngineFighter(pygame.sprite.Sprite):
+    def __init__(self, factory_stats: dict, spawn_x: int, spawn_y: int):
+        super().__init__()
+        
+        # Meta & Stats Mapping
+        self.owner_id = factory_stats["owner_id"]
+        self.name = factory_stats["fighter_name"]
+        self.hp = factory_stats["hp"]
+        self.max_hp = factory_stats["hp"]
+        self.attack_power = factory_stats["attack_power"]
+        self.defense = factory_stats["defense"]
+        self.speed_stat = factory_stats["speed"]
+        self.scale = factory_stats["scale_multiplier"]
+        self.palette = factory_stats["color_palette"]
+        
+        # Kinematics Float Vectors
+        self.pos_x = float(spawn_x)
+        self.pos_y = float(spawn_y)
+        self.vx = 0.0
+        self.vy = 0.0
+        
+        # Core Physics Constants
+        self.gravity = 0.8
+        self.friction = 0.85
+        self.accel = 1.2
+        self.jump_power = -14.0
+        
+        # State Flags & System Cooldowns
+        self.is_grounded = False
+        self.floor_y = 264
+        self.facing_right = True
+        self.attack_cooldown = 0
+        self.dash_cooldown = 0
+        self.is_blocking = False
+        
+        # Visual Asset Configuration
+        self.width = int(32 * self.scale)
+        self.height = int(64 * self.scale)
+        self.image = pygame.Surface((self.width, self.height))
+        self.color = (255, 215, 0) if self.palette == "GOLDEN_CYBER" else (0, 255, 255)
+        self.image.fill(self.color)
+        self.rect = self.image.get_rect()
+        self.rect.topleft = (int(self.pos_x), int(self.pos_y))
+
+   # Inside EngineFighter class within fighter.py
+
+    def update(self):
+        """Processes environment kinematics ONLY. Cooldown and block resets move out of here!"""
+        if not self.is_grounded:
+            self.vy += self.gravity
+            
+        self.vx *= self.friction
+        if abs(self.vx) < 0.05: self.vx = 0.0
+        
+        self.pos_x += self.vx
+        self.pos_y += self.vy
+        
+        if self.pos_y + self.height >= self.floor_y:
+            self.pos_y = float(self.floor_y - self.height)
+            self.vy = 0.0
+            self.is_grounded = True
+        else:
+            self.is_grounded = False
+            
+        if self.pos_x < 0:
+            self.pos_x = 0.0
+            self.vx = 0.0
+        elif self.pos_x + self.width > 800:
+            self.pos_x = float(800 - self.width)
+            self.vx = 0.0
+            
+        self.rect.x = int(self.pos_x)
+        self.rect.y = int(self.pos_y)
+
+# Ensure these are indented exactly 4 spaces inside your EngineFighter class:
+
+    def move_left(self):
+        """Applies leftward acceleration up to maximum speed."""
+        self.vx -= self.accel
+        if self.vx < -self.speed_stat: 
+            self.vx = -self.speed_stat
+
+    def move_right(self):
+        """Applies rightward acceleration up to maximum speed."""
+        self.vx += self.accel
+        if self.vx > self.speed_stat: 
+            self.vx = self.speed_stat
+
+    def jump(self):
+        """Triggers upward velocity impulse if grounded."""
+        if self.is_grounded:
+            self.vy = self.jump_power
+            self.is_grounded = False
+
+    def apply_movement_and_defense(self, action_id: int):
+        """PHASE 1: Universal state declaration. Everyone sets their defense and positions FIRST."""
+        if self.attack_cooldown > 0: self.attack_cooldown -= 1
+        if self.dash_cooldown > 0:  self.dash_cooldown -= 1
+        
+        self.is_blocking = False
+        self.image.fill(self.color)
+
+        if self.vx > 0.1:     self.facing_right = True
+        elif self.vx < -0.1:  self.facing_right = False
+
+        # These will route perfectly now!
+        if action_id == 1:    self.move_left()
+        elif action_id == 2:  self.move_right()
+        elif action_id == 3:  self.jump()
+        elif action_id == 5:  self.trigger_block()
+        elif action_id == 6:  self.trigger_air_dash()
+
+    def resolve_combat(self, action_id: int, opponent: 'EngineFighter' = None):
+        """PHASE 2: Hitbox intersections occur only AFTER everyone's shields are verified."""
+        if action_id == 4 and opponent:
+            self.trigger_attack(opponent)
+
+    def trigger_block(self):
+        self.is_blocking = True
+        self.vx *= 0.5 
+        self.image.fill((140, 140, 160) if self.palette != "GOLDEN_CYBER" else (190, 160, 40))
+
+    def trigger_air_dash(self):
+        if not self.is_grounded and self.dash_cooldown == 0:
+            self.dash_cooldown = 45 
+            dash_force = self.speed_stat * 3.0
+            self.vx = dash_force if self.facing_right else -dash_force
+            self.vy = -1.5 
+            print(f"💨 AIR DASH ENGAGED: {self.name} zipped through the atmosphere!")
+
+    def trigger_attack(self, opponent: 'EngineFighter'):
+        if self.attack_cooldown == 0:
+            self.attack_cooldown = 25 
+            
+            hitbox_width = 40
+            hitbox_height = 20
+            hitbox_x = self.rect.right if self.facing_right else self.rect.left - hitbox_width
+            hitbox_y = self.rect.centery - (hitbox_height // 2)
+            
+            attack_rect = pygame.Rect(hitbox_x, hitbox_y, hitbox_width, hitbox_height)
+            
+            if attack_rect.colliderect(opponent.rect):
+                base_damage = max(1, self.attack_power - opponent.defense)
+                
+                if opponent.is_blocking:
+                    final_damage = max(1, int(base_damage * 0.25))
+                    print(f"🛡️ BLOCKED! {opponent.name} absorbed the hit! Took only {final_damage} DMG.")
+                else:
+                    final_damage = base_damage
+                    print(f"💥 DIRECT HIT! {self.name} struck {opponent.name} for {final_damage} DMG!")
+                    
+                opponent.hp -= final_damage
+                if opponent.hp < 0: opponent.hp = 0
+
+    def get_heuristic_action(self, opponent: 'EngineFighter') -> int:
+        """Heuristic calculation mapping."""
+        if not opponent or opponent.hp <= 0: return 0
+        import random
+
+        dx = opponent.pos_x - self.pos_x
+        attack_range = 45.0
+
+        # Reactive Counter-Shielding:
+        # If the enemy is in range and their weapon is ready, predict a incoming strike!
+# AI    LOGIC BRANCH: POSITIONING & GROUND COMBAT
+        if abs(dx) <= attack_range:
+            if self.attack_cooldown == 0:
+                return 4 # Strike!
+            else:
+                # MIXED STRATEGY (No more infinite turtle loops!)
+                roll = random.random()
+                if roll < 0.30:   return 5 # 30% chance to maintain block shield
+                elif roll < 0.70: return 1 if dx > 0 else 2 # 40% chance to tactically back away
+                else:             return 0 # 30% chance to just stand ground/shake off stun
+
+        if not self.is_grounded and abs(dx) > 120 and self.dash_cooldown == 0:
+            if (dx > 0 and self.facing_right) or (dx < 0 and not self.facing_right):
+                return 6
+
+        if abs(dx) <= attack_range:
+            return 4 if self.attack_cooldown == 0 else 5
+            
+        if random.random() < 0.05: 
+            return 3
+
+        return 2 if dx > 0 else 1
+
+    def export_to_numpy_state(self):
+        return np.array([
+            self.pos_x, self.pos_y, self.vx, self.vy, float(self.hp),
+            1.0 if self.is_grounded else 0.0, 1.0 if self.is_blocking else 0.0
+        ], dtype=np.float32)

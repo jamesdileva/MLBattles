@@ -1,7 +1,9 @@
 import sys
 import pygame
 from engine import MidnightEngine, MOVE_SPEED, JUMP_FORCE
-
+# uvicorn server:app --reload
+# pip freeze > requirements.txt
+# venv\Scripts\activate          
 class Sprint1BattleTest(MidnightEngine):
     def __init__(self):
         super().__init__()

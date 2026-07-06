@@ -1,0 +1,33 @@
+{
+  "name": "JAMES",
+  "money": 400,
+  "badges": [],
+  "current_route": 0,
+  "inventory": {
+    "Boot Ball": 1,
+    "Ramen": 3,
+    "Energy Drunk": 1
+  },
+  "team": [
+    {
+      "species": "Pika-Sue",
+      "level": 5,
+      "xp": 0,
+      "hp": 31,
+      "max_hp": 45,
+      "atk": 60,
+      "defense": 45,
+      "spd": 95,
+      "moves": [
+        "Static Hug"
+      ],
+      "evolution": [
+        "Pika-Sue-perstar",
+        14
+      ],
+      "types": [
+        "Electric"
+      ]
+    }
+  ]
+}
