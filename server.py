@@ -13,10 +13,24 @@ from pydantic import BaseModel
 
 import factory
 import progression
-from database import get_db_connection, init_db
+from database import init_db
 
 # Initialize database tables on server spin-up
 init_db()
+if not os.getenv("DONATION_WEBHOOK_SECRET"):
+    print("WARNING: DONATION_WEBHOOK_SECRET is not set - the donation webhook accepts unauthenticated requests (localhost dev only).")
+
+MAX_CONCURRENT_TRAINING_JOBS = 2
+
+
+def _require_api_token(request):
+    """Optional API_TOKEN guard for write endpoints (unset = open localhost dev mode)."""
+    token = os.getenv("API_TOKEN", "")
+    if not token:
+        return
+    provided = request.headers.get("x-api-token", "") if request is not None else ""
+    if not hmac.compare_digest(provided, token):
+        raise HTTPException(status_code=401, detail="invalid or missing API token (x-api-token header)")
 
 app = FastAPI(title="Midnight Syndicate Central Command")
 
@@ -83,8 +97,9 @@ def register_user(user: UserRegister):
 
 
 @app.post("/api/v1/fighters/create")
-def create_fighter_endpoint(payload: FighterCreate):
+def create_fighter_endpoint(payload: FighterCreate, request: Request = None):
     """Create a persisted fighter profile (same service the CLI/chat use)."""
+    _require_api_token(request)
     try:
         stats = factory.create_fighter(
             payload.owner_id, payload.fighter_name,
@@ -120,8 +135,9 @@ def fighter_detail_endpoint(fighter_id: str):
 
 
 @app.put("/api/v1/fighters/{fighter_id}/weights")
-def update_fighter_weights_endpoint(fighter_id: str, payload: FighterWeights):
+def update_fighter_weights_endpoint(fighter_id: str, payload: FighterWeights, request: Request = None):
     """Replace a fighter's style weights (dashboard sliders)."""
+    _require_api_token(request)
     try:
         stats = factory.update_fighter_weights(fighter_id, payload.weights)
     except ValueError as exc:
@@ -163,21 +179,29 @@ def _train_out_path(fighter):
 
 
 @app.post("/api/v1/fighters/{fighter_id}/train", status_code=202)
-def train_fighter_endpoint(fighter_id: str, payload: FighterTrain):
+def train_fighter_endpoint(fighter_id: str, payload: FighterTrain, request: Request = None):
     """Start background PPO training for a persisted fighter (poll GET /training/{job_id})."""
+    _require_api_token(request)
     fighter = factory.get_fighter_profile(fighter_id)
     if fighter is None:
         raise HTTPException(status_code=404, detail="fighter not found")
     if not 1000 <= payload.timesteps <= 500000:
         raise HTTPException(status_code=422, detail="timesteps must be between 1000 and 500000")
+    out = payload.out or _train_out_path(fighter)
+    out_path = Path(out)
+    if out_path.is_absolute() or ".." in out_path.parts or not out_path.parts or out_path.parts[0] != "trained_models":
+        raise HTTPException(status_code=422, detail="out must be a relative path under trained_models/")
     job = {
         "job_id": str(uuid.uuid4()),
         "status": "queued",
         "fighter_id": fighter_id,
         "timesteps": payload.timesteps,
-        "out": payload.out or _train_out_path(fighter),
+        "out": "/".join(out_path.parts),
     }
     with _training_lock:
+        active = sum(1 for j in _training_jobs.values() if j["status"] in ("queued", "running"))
+        if active >= MAX_CONCURRENT_TRAINING_JOBS:
+            raise HTTPException(status_code=429, detail=f"too many training jobs already running (max {MAX_CONCURRENT_TRAINING_JOBS})")
         _training_jobs[job["job_id"]] = job
     _start_training_job(job)
     return dict(job)

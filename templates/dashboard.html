@@ -52,6 +52,10 @@
       <label for="owner">Owner ID (Twitch ID or any local id)</label>
       <input type="text" id="owner" placeholder="e.g. alice or 1504249464">
     </div>
+    <div>
+      <label for="apiToken">API token (only if server API_TOKEN is set)</label>
+      <input type="password" id="apiToken" placeholder="optional" autocomplete="off">
+    </div>
     <button id="refreshBtn" class="secondary" type="button">Refresh</button>
   </div>
 </header>
@@ -128,8 +132,11 @@
 const $ = (id) => document.getElementById(id);
 let selectedId = null, pollTimer = null;
 
-async function api(path, opts) {
-  const res = await fetch(path, opts);
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  const token = $("apiToken").value.trim();
+  if (token && opts.method && opts.method !== "GET") headers["x-api-token"] = token;
+  const res = await fetch(path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
   return data;
@@ -167,6 +174,8 @@ $("owner").addEventListener("change", () => {
   refreshAll();
 });
 $("owner").value = localStorage.getItem("mlb_owner") || "";
+$("apiToken").value = localStorage.getItem("mlb_api_token") || "";
+$("apiToken").addEventListener("change", () => localStorage.setItem("mlb_api_token", $("apiToken").value.trim()));
 $("refreshBtn").addEventListener("click", refreshAll);
 
 $("createForm").addEventListener("submit", async (ev) => {
