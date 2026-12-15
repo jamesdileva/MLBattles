@@ -6,12 +6,14 @@ from dataclasses import dataclass
 
 import pygame
 
+from boss import BOSS_MANAGER
 from chaos_director import ChaosDirector
 from queue_manager import arena_queue
 from fighter import EngineFighter  # noqa: F401  (re-exported for compatibility)
 
 # Shared with bot.py (chat thread) while this loop owns the runner (pygame thread).
 CHAOS_DIRECTOR = ChaosDirector()
+ACTIVE_RUNNER = None  # set by the live loop; bot checks STANDBY before !bossstart
 from progression import create_scheduled_match, get_match, resolve_scheduled_match, start_match
 from match_runner import MatchRunner, MatchState, RunnerConfig, brain_for_profile, brain_from_spec, choose_action  # noqa: F401
 
@@ -204,6 +206,7 @@ def _blit_centered(screen, font, text, color, cx, y):
 
 
 def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode=False, debug_hitboxes=False):
+    global ACTIVE_RUNNER
     """Live streamed loop on MatchRunner (window rendering + queue + settlement).
 
     Must run off the asyncio/chat thread: pygame display/event calls block.
@@ -277,6 +280,13 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
         on_error=_on_error,
         chaos_director=CHAOS_DIRECTOR,
     )
+    ACTIVE_RUNNER = runner
+    # Boss-mode hit feedback shares the same particle/shake system.
+    BOSS_MANAGER.on_hit = lambda target, damage, blocked, is_boss: effects.on_hit(
+        attacker_index=1 if is_boss else 0, defender=target, damage=damage, blocked=blocked,
+    )
+    boss_result_frames = 0
+    boss_was_finished = False
     ghost_frac = [1.0, 1.0]
     prev_fighters = (None, None)
 
@@ -286,8 +296,20 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
             if event.type == pygame.QUIT:
                 running = False
 
-        # --- MATCH SCHEDULER (STANDBY) ---
-        if runner.state == MatchState.STANDBY:
+        # --- MATCH SCHEDULER (STANDBY; boss mode takes precedence) ---
+        if BOSS_MANAGER.runner is not None:
+            if BOSS_MANAGER.finished:
+                if not boss_was_finished:
+                    boss_was_finished = True
+                    boss_result_frames = 0
+                    res = BOSS_MANAGER.result
+                    print(f"BOSS FIGHT OVER: {res.winner_side} after {res.frames} frames "
+                          f"(boss HP {res.boss_hp}/{res.boss_max_hp}, boss damage taken {res.boss_damage_taken})")
+                boss_result_frames += 1
+                if boss_result_frames > 120:  # ~2s result recap, then back to the queue
+                    BOSS_MANAGER.stop()
+                    boss_was_finished = False
+        elif runner.state == MatchState.STANDBY:
             pair = arena_queue.get_next_match()
             is_demo = False
             if pair is None and demo_mode:
@@ -324,7 +346,11 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
             runner.abort()
 
         # --- ADVANCE SIMULATION ---
-        if runner.state != MatchState.STANDBY:
+        if BOSS_MANAGER.active:
+            for _ in range(speedup):
+                BOSS_MANAGER.step()
+            effects.update()
+        elif runner.state != MatchState.STANDBY:
             runner.tick(speedup)
             effects.update()
 
@@ -333,7 +359,53 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
         screen.blit(backdrop, (ox, oy))
         _draw_crowd(screen, pygame.time.get_ticks())
 
-        if runner.state != MatchState.STANDBY and runner.p1 is not None:
+        if BOSS_MANAGER.runner is not None and BOSS_MANAGER.runner.boss is not None:
+            br = BOSS_MANAGER.runner
+            boss_fighter = br.boss
+            grunt_fighters = [e.fighter for e in br.grunts if e.fighter is not None]
+            for f in [boss_fighter, *grunt_fighters]:
+                screen.blit(f.image, (f.rect.x + ox, f.rect.y + oy))
+            if debug_hitboxes:
+                for f in [boss_fighter, *grunt_fighters]:
+                    if f.attack_cooldown >= 24:
+                        r = _attack_hitbox_rect(f)
+                        pygame.draw.rect(screen, (255, 255, 0), (r.x + ox, r.y + oy, r.w, r.h), 2)
+            if boss_fighter.is_blocking:
+                pygame.draw.rect(screen, (160, 180, 255), (boss_fighter.rect.x + ox, boss_fighter.rect.y + oy, boss_fighter.width, boss_fighter.height), 3)
+            if effects.flash[0] > 0:
+                pygame.draw.rect(screen, (255, 255, 255), (boss_fighter.rect.x + ox - 2, boss_fighter.rect.y + oy - 2, boss_fighter.width + 4, boss_fighter.height + 4), 3)
+            for f in grunt_fighters:
+                if f.is_blocking:
+                    pygame.draw.rect(screen, (160, 180, 255), (f.rect.x + ox, f.rect.y + oy, f.width, f.height), 3)
+                if effects.flash[1] > 0:
+                    pygame.draw.rect(screen, (255, 255, 255), (f.rect.x + ox - 2, f.rect.y + oy - 2, f.width + 4, f.height + 4), 3)
+            effects.draw(screen, ox, oy)
+
+            # Boss HUD: wide health bar + grunt chips along the top.
+            boss_frac = max(0.0, boss_fighter.hp / boss_fighter.max_hp) if boss_fighter.max_hp else 0.0
+            _blit_centered(screen, font, f"{boss_fighter.name}  HP {boss_fighter.hp}", boss_fighter.color, WIDTH // 2, 24)
+            _draw_health_bar(screen, 150, 36, 500, 16, boss_frac, boss_frac, anchor_left=True)
+            for i, entry in enumerate(br.grunts[:6]):
+                x = 16 + i * 130
+                if entry.fighter is None:
+                    lbl = font.render(f"{entry.label[:12]} incoming", True, (150, 160, 200))
+                    screen.blit(lbl, (x, 62))
+                    continue
+                g = entry.fighter
+                gfrac = max(0.0, g.hp / g.max_hp) if g.max_hp else 0.0
+                lbl = font.render(entry.label[:12], True, g.color)
+                screen.blit(lbl, (x, 62))
+                _draw_health_bar(screen, x, 80, 110, 8, gfrac, gfrac, anchor_left=True)
+
+            if br.ended and br.result is not None:
+                res = br.result
+                banner = {"boss": "BOSS WINS!", "grunts": "GRUNTS WIN!"}.get(res.winner_side, "DRAW!")
+                _blit_centered(screen, font_big, banner, (255, 215, 0), WIDTH // 2, 140)
+                _blit_centered(screen, font, f"boss HP {res.boss_hp}/{res.boss_max_hp}  |  {res.frames} frames", (230, 230, 240), WIDTH // 2, 176)
+            else:
+                alive_count = sum(1 for e in br.grunts if e.fighter is not None and e.fighter.hp > 0)
+                _blit_centered(screen, font, f"!bossjoin to enlist  |  {alive_count} grunts alive", (0, 255, 255), WIDTH // 2, 104)
+        elif runner.state != MatchState.STANDBY and runner.p1 is not None:
             fighters = (runner.p1, runner.p2)
             if fighters != prev_fighters:
                 ghost_frac = [1.0, 1.0]

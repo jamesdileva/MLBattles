@@ -1,8 +1,11 @@
 from twitchio.ext import commands
 from twitchio import eventsub  # <-- New required module for v3.x chat tracking
 import sqlite3
-from factory import CHASSIS, spawn_fighter_profile, list_fighters, get_fighter_profile
+from factory import CHASSIS, baseline_stats, spawn_fighter_profile, list_fighters, get_fighter_profile
+from boss import BOSS_MANAGER, boss_stats
+from match_runner import brain_for_profile, brain_from_spec
 import progression
+import simulate_match
 from database import get_db_connection, init_db
 from queue_manager import arena_queue
 import os
@@ -116,6 +119,25 @@ def format_leaderboard(entries):
     for i, f in enumerate(entries, 1):
         lines.append(f"{i}. {f['fighter_name']} - ELO {f['tier_rating']} (W{f['total_wins']}/L{f['total_losses']})")
     return "\n".join(lines)
+
+
+def can_manage_boss(chatter, streamer_id):
+    """!bossstart/!bossend gate: broadcaster, moderator, or the streamer account itself."""
+    try:
+        if getattr(chatter, "broadcaster", False) or getattr(chatter, "moderator", False):
+            return True
+    except Exception:
+        pass
+    badges = getattr(chatter, "badges", None) or []
+    try:
+        names = set(badges.keys()) if isinstance(badges, dict) else {
+            str(getattr(b, "set_name", None) or getattr(b, "name", None) or b).lower() for b in badges
+        }
+    except Exception:
+        names = set()
+    if names & {"broadcaster", "moderator"}:
+        return True
+    return str(getattr(chatter, "id", "")) == str(streamer_id)
 
 
 class SyndicateCommands(commands.Component):
@@ -287,6 +309,73 @@ class SyndicateCommands(commands.Component):
     async def laser_command(self, ctx: commands.Context):
         """Command: !laser - 500 pts: stage laser sweep damages both fighters (live only)."""
         await self._chaos(ctx, "laser")
+
+    @commands.command(name='bossstart')
+    async def bossstart_command(self, ctx: commands.Context):
+        """Command: !bossstart (mods) - Start a boss fight: your best fighter scaled up, or the house BOSS."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        if not can_manage_boss(ctx.chatter, self.bot.streamer_id):
+            await ctx.reply("⚠️ Only the broadcaster/moderators can start a boss fight.")
+            return
+        if BOSS_MANAGER.runner is not None:
+            await ctx.reply("⚠️ A boss fight is already running (or recapping) - !bossend to clear it.")
+            return
+        active = simulate_match.ACTIVE_RUNNER
+        if active is None or active.state != simulate_match.MatchState.STANDBY:
+            await ctx.reply("⚠️ Wait for the current match to finish before starting a boss fight.")
+            return
+        persisted = best_fighter_for_owner(twitch_id)
+        if persisted is not None:
+            bstats = boss_stats(persisted)
+            brain = brain_for_profile(persisted)
+        elif os.getenv("BOSS_MODEL_PATH"):
+            bstats = boss_stats(baseline_stats("BOSS"))
+            brain = brain_from_spec(f"ppo:{os.getenv('BOSS_MODEL_PATH')}")
+        else:
+            bstats = boss_stats(baseline_stats("BOSS"))
+            brain = {"kind": "heuristic"}
+        try:
+            BOSS_MANAGER.start_fight(bstats, brain)
+        except ValueError as exc:
+            await ctx.reply(f"❌ {exc}")
+            return
+        print(f"BOSS FIGHT STARTED by {username}: {bstats['fighter_name']} HP {bstats['hp']}")
+        await ctx.reply(f"👹 BOSS FIGHT! {bstats['fighter_name']} ({bstats['hp']} HP) enters the arena - type !bossjoin to enlist as a grunt!")
+
+    @commands.command(name='bossjoin')
+    async def bossjoin_command(self, ctx: commands.Context):
+        """Command: !bossjoin - Enlist as a grunt in the running boss fight (max 6, one per chatter)."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        if progression.get_balance(twitch_id) is None:
+            await ctx.reply("⚠️ Type !register first, then !bossjoin.")
+            return
+        if not BOSS_MANAGER.active:
+            await ctx.reply("⚠️ No boss fight is running right now - a moderator can !bossstart one.")
+            return
+        stats = best_fighter_for_owner(twitch_id) or spawn_fighter_profile(twitch_id)
+        if stats is None:
+            await ctx.reply("⚠️ Couldn't build your grunt - type !register then try again.")
+            return
+        try:
+            BOSS_MANAGER.request_grunt(twitch_id, stats, brain=brain_for_profile(stats), label=stats["fighter_name"])
+        except ValueError as exc:
+            await ctx.reply(f"❌ {exc}")
+            return
+        await ctx.reply(f"⚔️ @{username}'s grunt {stats['fighter_name']} drops into the boss fight! Take it down, chat!")
+
+    @commands.command(name='bossend')
+    async def bossend_command(self, ctx: commands.Context):
+        """Command: !bossend (mods) - Stop the current boss fight."""
+        if not can_manage_boss(ctx.chatter, self.bot.streamer_id):
+            await ctx.reply("⚠️ Only the broadcaster/moderators can stop a boss fight.")
+            return
+        if BOSS_MANAGER.runner is None:
+            await ctx.reply("⚠️ No boss fight is running.")
+            return
+        BOSS_MANAGER.stop()
+        await ctx.reply("🛑 Boss fight stopped. Back to the queue!")
 
     @commands.command(name='spawn')
     async def spawn_command(self, ctx: commands.Context):
