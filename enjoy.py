@@ -1,60 +1,46 @@
-import sys
-import time
+import argparse
+
 import pygame
 from stable_baselines3 import PPO
-from gym_env import MidnightGymEnv
+
+from arena_env import SyndicateArenaEnv
+
+ACTION_NAMES = {0: "IDLE", 1: "MOVE_LEFT", 2: "MOVE_RIGHT", 3: "JUMP", 4: "ATTACK", 5: "BLOCK", 6: "AIR_DASH"}
+
 
 def main():
+    parser = argparse.ArgumentParser(description="Watch a trained PPO model fight the heuristic gatekeeper.")
+    parser.add_argument("--model", default="trained_models/syndicate_ppo_v1")
+    parser.add_argument("--episodes", type=int, default=3)
+    parser.add_argument("--headless", action="store_true", help="Run without a window (fast-forward sim)")
+    args = parser.parse_args()
+
     print("Loading the Algorithmic Mind...")
-    # Initialize our Gymnasium environment wrapper
-    env = MidnightGymEnv()
-    
-    # Load the trained neural network weights from our zip file
+    env = SyndicateArenaEnv(render_mode="headless" if args.headless else "human")
     try:
-        model = PPO.load("trained_models/syndicate_agent_v1", env=env)
-        print("Brain file loaded successfully!")
+        model = PPO.load(args.model, env=env)
     except FileNotFoundError:
-        print("Error: Could not find 'trained_models/syndicate_agent_v1.zip'. Please run train.py first.")
+        print(f"Error: could not find '{args.model}.zip'. Run train.py first.")
         return
+    print("Brain file loaded successfully!")
 
-    # To visualize the game, we use the engine instance inside our environment
-    # and tell it to show the visual desktop window
-    game = env.engine
-    
-    # Reset the environment state to get the initial observation array
-    obs, info = env.reset()
-    
-    print("Opening Arena... Press ESC inside the window to exit.")
-    
-    # Keep track of simulation frames to occasionally log predictions
-    frame_count = 0
+    for episode in range(args.episodes):
+        obs, _ = env.reset(seed=episode)
+        frame = 0
+        done = False
+        while not done:
+            action, _ = model.predict(obs, deterministic=True)
+            obs, reward, terminated, truncated, _ = env.step(int(action))
+            done = terminated or truncated
+            frame += 1
+            if frame % 30 == 0:
+                print(f"AI Decision -> Action: {ACTION_NAMES.get(int(action), action)} | Reward: {reward:.2f}")
+        print(f"Episode {episode + 1} finished after {frame} frames "
+              f"(P1 HP={env.player_1.hp}, P2 HP={env.player_2.hp})")
 
-    while game.is_running:
-        # 1. Process window exit events (ESC or Close button)
-        game.process_inputs()
-        
-        # 2. Hand the observation array to the AI.
-        # The model predicts the absolute best action integer [0-4] based on what it learned.
-        action, _states = model.predict(obs, deterministic=True)
-        
-        # 3. Pass that action into our environment's step function
-        # This updates the physics, checks collisions, and calculates the next frame matrix
-        obs, reward, terminated, truncated, info = env.step(action)
-        
-        # 4. Render the graphics to your local screen
-        game.render_frame()
-        
-        # Optional: Log the AI's real-time decisions to the console
-        frame_count += 1
-        if frame_count % 30 == 0:
-            action_names = {0: "IDLE", 1: "MOVE_LEFT", 2: "MOVE_RIGHT", 3: "JUMP", 4: "ATTACK"}
-            print(f"AI Decision Vector -> Action: {action_names[int(action)]} | Step Reward: {reward:.2f}")
-
-        # Cap the speed at a crisp 60 FPS so your eyes can follow the match comfortably
-        game.clock.tick(60)
-
+    env.close()
     pygame.quit()
-    sys.exit()
+
 
 if __name__ == "__main__":
     main()
