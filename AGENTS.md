@@ -58,7 +58,8 @@ never contain game rules, and removing them must never break the core.
 | `queue_manager.py` | Lobby `arena_queue` (closest-ELO pairing, FIFO tiebreak; persisted fighter if owned) | `services/queue_manager.py` |
 | `simulate_match.py` | Live window loop on `MatchRunner`: queue pull, betting window, settlement callback, `--speedup`/`--demo`/`--debug-hitboxes`; HUD/effects/backdrop renderer (Sprint 4); boss-mode precedence + renderer (Sprint 6.2); must run off the asyncio thread | `adapters/` renderer |
 | `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread; thin command wrappers over factory/progression/queue | `adapters/twitch_bot.py` |
-| `server.py` | FastAPI: register + fighter create + leaderboard + hardened donation webhook (secret header + idempotency) | `adapters/api_server.py` |
+| `server.py` | FastAPI: register + fighter create/list/detail/weights + leaderboard + training jobs + hardened donation webhook (secret header + idempotency); serves `templates/dashboard.html` (Fighter Creator UI) | `adapters/api_server.py` |
+| `templates/dashboard.html` | Single-file Fighter Creator dashboard (create/weights/train UI, no external assets) | `adapters/` web assets |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
 | `scripts/get_twitch_token.py` | Local OAuth helper: auth-code flow → fresh token pair in `.env` | stays in `scripts/` |
 | `archive/bootlegpokemon/` | Unrelated finished mini-game + its save — **do not touch** | stays archived |

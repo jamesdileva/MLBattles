@@ -165,3 +165,18 @@ Entry template:
   - Items 3–4 next: web fighter-creator dashboard, self-play league training + ONNX/cloud.
   - Boss PPO brains spawn center-arena (outside training spawn ranges) — works via mirrored/nearest targeting in practice, but a boss-specific training distribution is a future lever.
   - No per-grunt rewards yet (grunts are free to join); could pay damage-dealt points in a later economy pass.
+
+## 2026-12-15 — Sprint 6.3: web Fighter Creator dashboard (main, commits f6547cc + this commit)
+- **Goal:** Roadmap Sprint 6 backlog item 3 — browser creator UI over the proven CLI services (sliders, chassis/gem pickers).
+- **Why / decisions:**
+  - API-first again: list/detail/weights endpoints are thin wrappers over `factory`/`progression` (same services as CLI/chat), so the dashboard adds no new game rules. Training runs as a background subprocess (`train.py --fighter`) with an in-memory job registry + polling — the server process never blocks on PPO, and the CLI remains the canonical training path (the job is just a launcher).
+  - Single-file HTML/CSS/JS in `templates/dashboard.html`, no CDN/framework: the dashboard must work offline on localhost like everything else, and one file is trivial to serve as `FileResponse`. Owner ID persists in localStorage; sliders show live-normalized percentages (factory re-validates/normalizes server-side regardless).
+  - `httpx` added as a direct (test) dependency for FastAPI TestClient smoke coverage.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 38 passed (new: list/detail/weights endpoints incl. 404/422 paths, training-job registration with a fake runner + polling endpoint, dashboard route serving the page).
+  - Full HTTP smoke via TestClient (temp script): `GET /dashboard` 200 with title/slider present, `POST /api/v1/fighters/create` 200, list + leaderboard reads back the created fighter.
+  - Real training through the dashboard button is the same subprocess as `train.py --fighter` (proven in Sprint 1); a browser click-through by the owner is the remaining manual check.
+- **Follow-ups / risks:**
+  - Item 4 next: self-play league training + ONNX export / dedicated-rig notes.
+  - Jobs registry is in-memory (lost on server restart) — fine for a local dashboard; a DB-backed queue would be the cloud-rig design.
+  - No auth on the API (localhost tool by design); do not expose `server.py` beyond localhost without adding auth first.

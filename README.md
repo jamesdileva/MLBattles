@@ -53,7 +53,7 @@ pip install -r requirements.txt
 
 python simulate_match.py   # arena window; needs 2 fighters queued — easiest via the bot's !mockpush
 python train.py            # trains PPO on the legacy env (Sprint 0 unifies this onto arena_env.py)
-uvicorn server:app --reload  # optional API on localhost:8000
+uvicorn server:app --reload  # optional API on localhost:8000 — Fighter Creator dashboard at http://localhost:8000/dashboard
 ```
 
 Target layout after Sprint 0 (see Roadmap): a `src/mlbattles/` package with

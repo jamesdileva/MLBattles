@@ -718,3 +718,57 @@ def test_donation_webhook_secret_and_idempotency(tmp_path, monkeypatch):
     assert progression.get_balance("bettor") == 5500
     assert len([r for r in progression.ledger_history("bettor", limit=50)
                 if r["transaction_type"] == "DONATION_BONUS" and r["external_reference_id"] == "txn-1"]) == 1
+
+
+def test_dashboard_api_list_detail_weights_and_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "dash.db"))
+    import server as api
+    from fastapi import HTTPException
+
+    created = api.create_fighter_endpoint(api.FighterCreate(owner_id="alice", fighter_name="DashViper"))
+    fid = created["fighter_id"]
+
+    listed = api.list_fighters_endpoint(owner_id="alice")
+    assert [f["fighter_id"] for f in listed["fighters"]] == [fid]
+    assert api.list_fighters_endpoint(owner_id="ghost")["fighters"] == []
+
+    detail = api.fighter_detail_endpoint(fid)
+    assert detail["fighter_name"] == "DashViper" and detail["matches_played"] == 0
+    with pytest.raises(HTTPException) as excinfo:
+        api.fighter_detail_endpoint("missing")
+    assert excinfo.value.status_code == 404
+
+    updated = api.update_fighter_weights_endpoint(
+        fid, api.FighterWeights(weights={"aggression": 0.8, "evasion": 0.1, "defense": 0.1}))
+    assert updated["style_weights"]["aggression"] == pytest.approx(0.8)
+    with pytest.raises(HTTPException) as excinfo:
+        api.update_fighter_weights_endpoint(fid, api.FighterWeights(weights={"aggression": 2.0}))
+    assert excinfo.value.status_code == 422
+    with pytest.raises(HTTPException) as excinfo:
+        api.update_fighter_weights_endpoint("missing", api.FighterWeights(weights={"aggression": 0.5}))
+    assert excinfo.value.status_code == 404
+
+    # Fake the background runner: endpoint must register + start the job.
+    monkeypatch.setattr(api, "_start_training_job", lambda job: job.update(status="completed"))
+    with pytest.raises(HTTPException) as excinfo:
+        api.train_fighter_endpoint(fid, api.FighterTrain(timesteps=10))
+    assert excinfo.value.status_code == 422
+
+    job = api.train_fighter_endpoint(fid, api.FighterTrain(timesteps=2000))
+    assert job["status"] == "completed" and job["fighter_id"] == fid
+    assert api.training_job_endpoint(job["job_id"])["status"] == "completed"
+    with pytest.raises(HTTPException) as excinfo:
+        api.training_job_endpoint("no-such-job")
+    assert excinfo.value.status_code == 404
+
+
+def test_dashboard_route_serves_page():
+    import pathlib
+
+    import server as api
+
+    response = api.dashboard()
+    path = pathlib.Path(response.path)
+    assert path.name == "dashboard.html" and path.exists()
+    html = path.read_text(encoding="utf-8")
+    assert "Fighter Creator" in html and 'id="wAgg"' in html and 'id="trainBtn"' in html
