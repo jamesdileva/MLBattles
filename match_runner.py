@@ -27,7 +27,7 @@ import pygame
 
 import numpy as np
 
-from fighter import EngineFighter
+from fighter import EngineFighter, mirror_state
 
 
 def _load_ppo_brain(path):
@@ -51,6 +51,15 @@ def brain_from_spec(spec):
         except Exception as exc:
             print(f"WARNING: could not load PPO brain {path!r} ({exc}); falling back to heuristic.")
             return {"kind": "heuristic"}
+    if spec.startswith("onnx:"):
+        path = spec[5:]
+        try:
+            from onnx_policy import OnnxPolicy
+
+            return {"kind": "onnx", "model": OnnxPolicy(path), "path": path, "deterministic": False}
+        except Exception as exc:
+            print(f"WARNING: could not load ONNX brain {path!r} ({exc}); falling back to heuristic.")
+            return {"kind": "heuristic"}
     print(f"WARNING: unknown brain spec {spec!r}; falling back to heuristic.")
     return {"kind": "heuristic"}
 
@@ -60,25 +69,19 @@ def brain_for_profile(stats, override_spec=None):
     if override_spec:
         return brain_from_spec(override_spec)
     kind = (stats or {}).get("brain", "heuristic")
-    if kind == "ppo":
+    if kind in ("ppo", "onnx"):
         path = (stats or {}).get("brain_model")
         if path:
+            if kind == "onnx" or str(path).endswith(".onnx"):
+                return brain_from_spec(f"onnx:{path}")
             return brain_from_spec(f"ppo:{path}")
-        print("WARNING: profile brain=ppo but no brain_model path; falling back to heuristic.")
+        print(f"WARNING: profile brain={kind} but no brain_model path; falling back to heuristic.")
     return {"kind": "heuristic"}
 
 
 def _mirrored_state(state):
-    """Mirror a 7-dim fighter state left<->right (x 800-x, vx negated).
-
-    Models are trained as P1 spawning on the left; feeding a P2 model's
-    observation mirrored puts it in that canonical orientation regardless
-    of which side of the arena it currently occupies.
-    """
-    mirrored = np.array(state, dtype=np.float32)
-    mirrored[0] = 800.0 - mirrored[0]
-    mirrored[2] = -mirrored[2]
-    return mirrored
+    """Mirror a 7-dim fighter state (canonical P1 orientation for P2 policies)."""
+    return mirror_state(state)
 
 
 def choose_action(fighter, opponent, brain=None):
@@ -89,7 +92,7 @@ def choose_action(fighter, opponent, brain=None):
     into real-world direction (other actions are direction-symmetric; dash
     follows the fighter's real facing, which the mirrored state represents).
     """
-    if brain and brain.get("kind") == "ppo":
+    if brain and brain.get("kind") in ("ppo", "onnx"):
         me = fighter.export_to_numpy_state()
         opp = opponent.export_to_numpy_state()
         mirrored = bool(brain.get("mirror"))

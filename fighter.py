@@ -21,6 +21,18 @@ def normalize_style_weights(weights=None):
     return {k: v / total for k, v in zip(keys, values)}
 
 
+def mirror_state(state):
+    """Mirror a 7-dim fighter state left<->right (x 800-x, vx negated).
+
+    Canonicalizes a right-side (P2) fighter into the left-spawn orientation
+    policies are trained in; shared by arena/battle self-play observations.
+    """
+    mirrored = np.array(state, dtype=np.float32)
+    mirrored[0] = 800.0 - mirrored[0]
+    mirrored[2] = -mirrored[2]
+    return mirrored
+
+
 class EngineFighter(pygame.sprite.Sprite):
     def __init__(self, factory_stats: dict, spawn_x: int, spawn_y: int):
         super().__init__()

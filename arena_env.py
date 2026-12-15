@@ -5,7 +5,7 @@ import pygame
 import random
 import time
 
-from fighter import EngineFighter, normalize_style_weights
+from fighter import EngineFighter, mirror_state, normalize_style_weights
 
 class SyndicateArenaEnv(gym.Env):
     """
@@ -14,7 +14,7 @@ class SyndicateArenaEnv(gym.Env):
     """
     metadata = {"render_modes": ["human", "headless"], "render_fps": 60}
 
-    def __init__(self, render_mode="headless", p1_config=None, p2_config=None, opponent_mode="mixed"):
+    def __init__(self, render_mode="headless", p1_config=None, p2_config=None, opponent_mode="mixed", opponent_policy=None):
         super().__init__()
         self.render_mode = render_mode
         # Training opponent distribution (Sprint 1): "mixed" picks per-episode
@@ -22,6 +22,9 @@ class SyndicateArenaEnv(gym.Env):
         # reset(options={"opponent_mode": ...}) pins it. A gatekeeper who
         # always approaches teaches the agent to camp, never to approach.
         self.opponent_mode_config = opponent_mode
+        # Frozen snapshot policy for self-play league training (mode="policy"):
+        # any object with SB3-style predict(obs, deterministic=...) -> (action, _).
+        self.opponent_policy = opponent_policy
         self.opponent_mode = "heuristic"
         # Optional fighter configs (Sprint 1): full factory stats dicts, or
         # partial dicts like {"weights": {...}, "hp": ...}. reset(options=...)
@@ -96,6 +99,8 @@ class SyndicateArenaEnv(gym.Env):
         # Opponent mode for this episode + randomized spawns (seeded via
         # random.seed(seed) above, so seeded resets stay reproducible).
         mode = options.get("opponent_mode", self.opponent_mode_config)
+        if "opponent_policy" in options:
+            self.opponent_policy = options["opponent_policy"]
         if mode == "mixed":
             mode = random.choices(["heuristic", "passive", "runner"], weights=[0.6, 0.25, 0.15])[0]
         self.opponent_mode = mode
@@ -170,7 +175,21 @@ class SyndicateArenaEnv(gym.Env):
         return self._get_obs(), reward, terminated, truncated, {}
 
     def _opponent_action(self) -> int:
-        """P2 action by episode mode: heuristic gatekeeper, passive dummy, or runner."""
+        """P2 action by episode mode: heuristic gatekeeper, passive dummy, runner, or frozen policy."""
+        if self.opponent_mode == "policy":
+            if self.opponent_policy is None:
+                return self.player_2.get_heuristic_action(self.player_1)
+            # Canonical P1 orientation for the frozen snapshot (it trained as P1).
+            obs = np.concatenate([
+                mirror_state(self.player_2.export_to_numpy_state()),
+                mirror_state(self.player_1.export_to_numpy_state()),
+            ]).astype(np.float32)
+            try:
+                action, _ = self.opponent_policy.predict(obs, deterministic=False)
+            except TypeError:
+                action, _ = self.opponent_policy.predict(obs)
+            action = int(np.asarray(action).reshape(-1)[0]) % 7
+            return {1: 2, 2: 1}.get(action, action)  # mirrored frame -> real direction
         if self.opponent_mode == "passive":
             dx = self.player_1.pos_x - self.player_2.pos_x
             if abs(dx) <= 70:
