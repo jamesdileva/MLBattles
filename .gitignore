@@ -22,8 +22,7 @@ dist/
 *.db
 *.db-journal
 *.sqlite3
-trained_models/*.zip
-trained_models/*.onnx
+trained_models/
 runs/
 *.log
 
