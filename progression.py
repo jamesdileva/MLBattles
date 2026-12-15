@@ -92,6 +92,20 @@ def get_balance(user_id):
         conn.close()
 
 
+def spend_points(user_id, amount, transaction_type, external_reference_id=None):
+    """Debit points atomically if the balance covers it. Returns the new balance."""
+    amount = int(amount)
+    if amount <= 0:
+        raise ValueError("spend amount must be positive")
+    with _tx() as conn:
+        row = conn.execute("SELECT points_balance FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
+        if row is None:
+            raise ValueError(f"user not found: {user_id}")
+        if row[0] < amount:
+            raise ValueError(f"insufficient balance: have {row[0]}, need {amount}")
+        return _credit(conn, user_id, -amount, transaction_type, external_reference_id)
+
+
 def grant_points(user_id, amount, transaction_type, external_reference_id=None):
     """Credit points with a ledger row. Returns the new balance."""
     with _tx() as conn:
