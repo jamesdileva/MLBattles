@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import argparse
 
 from factory import create_fighter, get_fighter_profile, list_fighters
+from progression import fighter_stats, leaderboard
 
 
 def _summary(stats):
@@ -49,6 +50,12 @@ def main():
     p_show = sub.add_parser("show", help="Show one fighter by id")
     p_show.add_argument("fighter_id")
 
+    p_board = sub.add_parser("leaderboard", help="Top fighters by ELO")
+    p_board.add_argument("--limit", type=int, default=5)
+
+    p_stats = sub.add_parser("stats", help="Fighter profile + match-history aggregates")
+    p_stats.add_argument("fighter_id")
+
     args = parser.parse_args()
     try:
         if args.command == "create":
@@ -77,6 +84,19 @@ def main():
                 print(f"Fighter not found: {args.fighter_id}")
                 return 2
             print(" ", _summary(stats))
+        elif args.command == "leaderboard":
+            board = leaderboard(args.limit)
+            if not board:
+                print("No fighters yet. Create one with: python scripts/fighters.py create --owner <id> --name <name>")
+            for rank, stats in enumerate(board, 1):
+                print(f" {rank}. {_summary(stats)}")
+        elif args.command == "stats":
+            stats = fighter_stats(args.fighter_id)
+            if stats is None:
+                print(f"Fighter not found: {args.fighter_id}")
+                return 2
+            print(" ", _summary(stats))
+            print(f"  Matches: played={stats['matches_played']} won={stats['matches_won']} drawn={stats['matches_drawn']}")
     except ValueError as exc:
         print(f"Error: {exc}")
         return 2

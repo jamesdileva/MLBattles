@@ -95,11 +95,11 @@ Goal: *a complete create→train→battle loop that a single player can run loca
 
 Goal: *results stick, rankings mean something, points are auditable — then chat can expose it.*
 
-- [ ] Tables: `matches`, `wagers`, `ledger_transactions` (+ indexes/FKs per blueprint schema, trimmed to what's used). All point mutations go through a ledger-writing service function (no ad-hoc `UPDATE users SET points_balance` scattered in `bot.py`).
-- [ ] On match end: write match row, update fighters W/L + ELO (atomic-ish, single writer), return result object to caller.
-- [ ] Replace coin-flip `!gamble` with wager-on-match: bet on fighter A/B before/at match start, escrow points, pay out parimutuel-style (or fixed odds from blueprint) at KO via the ledger. Refund on draw/timeout errors.
-- [ ] Service-level `leaderboard()` / `fighter_stats()` functions; expose via CLI first, chat commands in Sprint 5.
-- [ ] Daily/periodic free points grant (so broke players aren't locked out) — config constant, tested.
+- [x] Tables: `matches`, `wagers`, `ledger_transactions` (+ indexes/FKs per blueprint schema, trimmed to what's used). All point mutations go through `progression.py` (the single writer; each balance delta writes a ledger row in the same transaction) — `bot.py`/`server.py` no longer UPDATE balances directly.
+- [x] On match end: write match row, update fighters W/L + ELO (one `BEGIN IMMEDIATE` transaction in `progression.resolve_scheduled_match`/`record_completed_match`), return a settlement summary to the caller.
+- [x] Replace coin-flip `!gamble` with wager-on-match: `!bet a|b <amount>` (alias `!gamble`) escrows points on the scheduled/next queued match at ELO-derived decimal odds, pays `floor(amount × odds)` at KO via the ledger, refunds in full on draw/timeout. Live loop opens a ~2.5s betting window (VS phase) before closing bets.
+- [x] Service-level `leaderboard()` / `fighter_stats()` functions; exposed via `scripts/fighters.py leaderboard|stats` first (chat versions in Sprint 5).
+- [x] Daily points grant (`DAILY_GRANT_AMOUNT = 500`, once per UTC day, ledgered, tested with injected dates); claimed automatically on `!balance`.
 
 **Exit criteria:** simulate 20 matches headless with bets placed; balances reconcile against the ledger; ELO moves and new fighters start at 1000 and don't get stomped by veterans in queue pairing (pair by closest ELO within the lobby, fallback FIFO).
 

@@ -47,12 +47,13 @@ never contain game rules, and removing them must never break the core.
 | `arena_env.py` | `SyndicateArenaEnv` Gymnasium env — **canonical** | `arena/arena_env.py` |
 | `archive/legacy-engine/` (`engine.py`, `gym_env.py`, `test_sprint1.py`) | Legacy Sprint-1 engine (12-dim obs, no HP) — retired, unmaintained | stays archived |
 | `train.py`, `enjoy.py` | PPO train/eval on `arena_env` (`--timesteps/--out`, `--headless`) | `training/` (Sprint 1+) |
-| `database.py` | SQLite connection + `users`/`fighters` tables | `services/database.py` (+ matches/wagers/ledger, Sprint 2) |
+| `database.py` | SQLite connection + `users`/`fighters`/`matches`/`wagers`/`ledger_transactions` tables | `services/database.py` |
 | `factory.py` | Persisted profiles (`create_fighter`/`get_fighter_profile`/`list_fighters`) + points/premium modifiers; ephemeral `spawn_fighter_profile` for the Twitch queue | `services/factory.py` |
+| `progression.py` | **Single writer** for points/ELO/W-L: ledger credits, match lifecycle, wager escrow/payout/refund, daily grant, leaderboard/stats | `services/progression.py` |
 | `match_runner.py` | `run_match()` → structured `MatchResult` (headless core) | `services/match_runner.py` (Sprint 3 folds live loop onto it) |
 | `battle.py` | Headless battle CLI (`heuristic\|ppo:<path>\|fighter:<id>`, aggregate table) | `scripts/` or training tooling |
 | `scripts/fighters.py` | Local fighter CLI: create/list/show | stays in `scripts/` |
-| `queue_manager.py` | FIFO lobby `arena_queue` | `services/queue_manager.py` |
+| `queue_manager.py` | Lobby `arena_queue` (closest-ELO pairing, FIFO tiebreak; persisted fighter if owned) | `services/queue_manager.py` |
 | `simulate_match.py` | Arena loop prototype (brain selection heuristic\|PPO sampled; P2 mirrored; timeout/draw; no result persistence yet) | `services/match_runner.py` (Sprint 3) |
 | `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread | `adapters/twitch_bot.py` (Sprint 5) |
 | `server.py` | FastAPI: register + donation webhook prototype | `adapters/api_server.py` (harden Sprint 5) |
@@ -130,6 +131,7 @@ python simulate_match.py               # arena window (prototype, heuristic brai
 python simulate_match.py --p1 ppo:trained_models/syndicate_ppo_v1 --p2 heuristic
 python battle.py --p1 fighter:<id> --p2 fighter:<id> --matches 10 --seed 0   # headless, structured results
 python scripts/fighters.py create --owner alice --name Viper --chassis STRIKER  # local persisted fighter
+python scripts/fighters.py leaderboard --limit 5                              # ELO board (Sprint 2 services)
 python train.py                        # PPO on arena_env (50k steps default, ~1 min)
 python train.py --fighter <id> --timesteps 20000 --out trained_models/x        # train a persisted profile (weights matter)
 python enjoy.py --headless --episodes 1

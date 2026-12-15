@@ -71,3 +71,20 @@ Entry template:
   - Sprint 2: `matches`/`wagers`/`ledger` tables, ELO + W/L write-through on match end (battle CLI already records W/L), wager-on-match replacing coin-flip `!gamble`.
   - Model strength still low (timeout-heavy, evasive profile underperforms); longer training, self-play, and possibly relative observations are the levers — track in Sprint 2/3.
   - `simulate_match.py` live loop duplicates `run_match` step logic (prototype); Sprint 3 replaces it with the runner.
+
+## 2026-12-15 — Sprint 2: persistence, progression & match wagering (main, commits 96fad5f, 48d4074 + this commit)
+- **Goal:** Roadmap Sprint 2 — results stick, rankings move, points auditable, match wagering replaces the coin flip; services first, chat second.
+- **Why / decisions:**
+  - New `progression.py` is the single writer: every balance delta goes through `_credit()` inside one `BEGIN IMMEDIATE` transaction that also writes the ledger row; match settlement (payouts/refunds + W/L + ELO) is one transaction and idempotent once COMPLETED. `factory.record_match_result` deleted to enforce this; `bot.py` gamble and `server.py` donation paths now call the service instead of raw UPDATEs.
+  - Odds: ELO-expected-score → decimal odds `(1-p)`-style with 5% margin clamped [1.05, 10], frozen on the match row at schedule time. Winning payout `floor(amount × odds)` credits stake+profit (stake was escrowed at bet time). Draws/double-KOs refund in full. Rejected parimutuel pools (needs liquidity/contention handling; fixed ELO odds are deterministic and testable — revisit if the economy needs it).
+  - Betting UX in the live loop: when a persisted pair launches, a SCHEDULED match opens a ~2.5s VS/betting window (fighters idle, "BETTING OPEN" HUD), then `start_match` closes it. `!bet`/`!gamble` create-or-reuse the scheduled match for the queue's best pair, so bets placed just before launch attach to the fight. Ephemeral (non-persisted) fighters simply have no betting/ELO — queue pairing resolves a queued owner's highest-rated persisted fighter when they own one.
+  - Queue pairing: closest-ELO pair in the lobby wins, FIFO order breaks ties (so all-new lobbies behave exactly as before).
+  - Daily grant: 500 pts once per UTC day, detected from the ledger (no new user column), claimed on `!balance`; timestamp injection in the service keeps it testable.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 17 passed (escrow/payout/ELO movement, ledger reconciliation `balance == 500 + Σledger`, idempotent resolve, draw refunds + betting-close, daily grant across injected days, leaderboard/stats, queue closest-ELO pairing).
+  - Live 20-match simulation on the real DB (temp script, not committed): two heuristic fighters, both bettors backing opposite sides for 10 pts/match → 20 matches completed (incl. one double-KO draw with full refunds), payouts drifted 13–27 as ELO odds moved, final **Alpha ELO 1077 W/L 13/6, Beta ELO 923 W/L 6/13** (sum conserved at 2000), both balances reconciled exactly (`531 = 500+31`, `436 = 500−64`), leaderboard ordered correctly.
+  - `battle.py fighter:<id>` now writes match history + ELO (verified by the stats assertions above; CLI path exercised in Sprint 1 experiment style).
+- **Follow-ups / risks:**
+  - Sprint 3: fold `simulate_match.py` onto `match_runner` with explicit states (the betting window is currently hand-rolled frames in the loop); crash-safety around settlement.
+  - Chat `!leaderboard`/`!stats` and fighter creation stay Sprint 5 (CLI-first per roadmap); `!bet` name/odds display uses fighter names from profiles.
+  - Donation webhook still trusts the payload (no provider signature check) — harden in Sprint 5 before real money.

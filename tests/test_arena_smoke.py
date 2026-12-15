@@ -12,11 +12,15 @@ os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
 import numpy as np
 
+from datetime import datetime, timezone
+
 import database
 import factory
+import progression
 import pytest
 from arena_env import SyndicateArenaEnv
 from match_runner import run_match
+from queue_manager import ArenaQueueManager
 from simulate_match import brain_for_profile, brain_from_spec, choose_action
 
 
@@ -128,7 +132,8 @@ def test_create_get_list_persisted_fighter(tmp_path, monkeypatch):
     assert factory.list_fighters("nobody") == []
     assert factory.get_fighter_profile("missing-id") is None
 
-    factory.record_match_result(winner_id=created["fighter_id"], loser_id=None)
+    opponent = factory.create_fighter("alice", "Opponent")
+    progression.record_completed_match(created["fighter_id"], opponent["fighter_id"], winner_id=created["fighter_id"])
     after = factory.get_fighter_profile(created["fighter_id"])
     assert after["total_wins"] == 1 and after["total_losses"] == 0
 
@@ -201,3 +206,123 @@ def test_run_match_structured_result_and_timeout():
     timed_out = run_match(a, b, max_frames=5, seed=0)
     assert timed_out.timeout is True
     assert timed_out.winner_index is None and timed_out.frames == 5
+
+
+def _setup_betting(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "sprint2.db"))
+    a = factory.create_fighter("owner_a", "Alpha")
+    b = factory.create_fighter("owner_b", "Beta")
+    conn = database.get_db_connection()
+    conn.execute("INSERT INTO users (user_id, username) VALUES ('bettor', 'bettor')")
+    conn.execute("INSERT INTO users (user_id, username) VALUES ('bettor2', 'bettor2')")
+    conn.commit()
+    conn.close()
+    return a, b
+
+
+def _ledger_sum(user_id):
+    conn = database.get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(amount_change), 0) FROM ledger_transactions WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        return row[0]
+    finally:
+        conn.close()
+
+
+def test_wager_escrow_payout_elo_and_reconciliation(tmp_path, monkeypatch):
+    a, b = _setup_betting(tmp_path, monkeypatch)
+    match_id = progression.create_scheduled_match(a["fighter_id"], b["fighter_id"])
+
+    wager = progression.place_wager("bettor", match_id, a["fighter_id"], 100)
+    assert wager["wager_status"] == "PENDING"
+    assert progression.get_balance("bettor") == 400  # escrowed immediately
+    progression.place_wager("bettor2", match_id, b["fighter_id"], 50)
+
+    with pytest.raises(ValueError):
+        progression.place_wager("bettor", match_id, a["fighter_id"], 9999)  # insufficient
+    with pytest.raises(ValueError):
+        progression.place_wager("bettor", match_id, "not-a-fighter", 10)
+
+    summary = progression.resolve_scheduled_match(match_id, winner_id=a["fighter_id"], damage_a=90, damage_b=20, frames=500)
+    assert summary["status"] == "COMPLETED" and summary["payout_total"] == 190  # 100 @ 1.90x, equal ELO
+    assert progression.get_balance("bettor") == 500 - 100 + 190
+    assert progression.get_balance("bettor2") == 450
+    # Balances reconcile against the ledger (500 starting points + ledger deltas).
+    for user in ("bettor", "bettor2"):
+        assert progression.get_balance(user) == 500 + _ledger_sum(user)
+
+    pa = factory.get_fighter_profile(a["fighter_id"])
+    pb = factory.get_fighter_profile(b["fighter_id"])
+    assert (pa["total_wins"], pa["total_losses"]) == (1, 0)
+    assert (pb["total_wins"], pb["total_losses"]) == (0, 1)
+    assert pa["tier_rating"] > 1000 > pb["tier_rating"]  # ELO moved both ways
+
+    # Idempotent: resolving again must not double-pay.
+    again = progression.resolve_scheduled_match(match_id, winner_id=a["fighter_id"])
+    assert again["payout_total"] == 190
+    assert progression.get_balance("bettor") == 590
+
+
+def test_wager_draw_refunds_and_betting_closes_at_start(tmp_path, monkeypatch):
+    a, b = _setup_betting(tmp_path, monkeypatch)
+    match_id = progression.create_scheduled_match(a["fighter_id"], b["fighter_id"])
+    progression.place_wager("bettor", match_id, b["fighter_id"], 100)
+    assert progression.start_match(match_id) is True
+    with pytest.raises(ValueError, match="closed"):
+        progression.place_wager("bettor2", match_id, a["fighter_id"], 10)
+
+    summary = progression.resolve_scheduled_match(match_id, winner_id=None, frames=2000)
+    assert summary["refund_total"] == 100
+    assert progression.get_balance("bettor") == 500  # stake restored
+    pa = factory.get_fighter_profile(a["fighter_id"])
+    pb = factory.get_fighter_profile(b["fighter_id"])
+    assert pa["total_wins"] == pb["total_wins"] == 0  # draws don't touch W/L...
+    assert pa["tier_rating"] == pb["tier_rating"] == 1000  # ...or ELO at equal ratings
+
+
+def test_record_completed_match_leaderboard_and_stats(tmp_path, monkeypatch):
+    a, b = _setup_betting(tmp_path, monkeypatch)
+    progression.record_completed_match(a["fighter_id"], b["fighter_id"], winner_id=a["fighter_id"], damage_a=100, damage_b=0, frames=600)
+    progression.record_completed_match(a["fighter_id"], b["fighter_id"], winner_id=a["fighter_id"], damage_a=100, damage_b=10, frames=700)
+
+    board = progression.leaderboard(2)
+    assert board[0]["fighter_id"] == a["fighter_id"]
+    stats = progression.fighter_stats(a["fighter_id"])
+    assert stats["matches_played"] == 2 and stats["matches_won"] == 2 and stats["matches_drawn"] == 0
+
+
+def test_daily_grant_once_per_day(tmp_path, monkeypatch):
+    _setup_betting(tmp_path, monkeypatch)
+    day1 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    day2 = datetime(2026, 1, 2, 12, 0, tzinfo=timezone.utc)
+    granted, balance = progression.grant_daily_if_due("bettor", now=day1)
+    assert granted is True and balance == 1000
+    granted, balance = progression.grant_daily_if_due("bettor", now=day1)
+    assert granted is False and balance == 1000
+    granted, balance = progression.grant_daily_if_due("bettor", now=day2)
+    assert granted is True and balance == 1500
+
+
+def test_queue_pairs_closest_elo(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "queue.db"))
+    fighters = {}
+    for owner, elo in (("e1000", 1000), ("e2000", 2000), ("e1200", 1200), ("e1210", 1210)):
+        profile = factory.create_fighter(owner, f"Fighter{elo}")
+        fighters[owner] = profile
+        conn = database.get_db_connection()
+        conn.execute("UPDATE fighters SET tier_rating = ? WHERE fighter_id = ?", (elo, profile["fighter_id"]))
+        conn.commit()
+        conn.close()
+
+    queue = ArenaQueueManager()
+    for owner in ("e1000", "e2000", "e1200", "e1210"):
+        queue.add_to_queue(owner)
+
+    pair = queue.peek_best_pair_ids()
+    assert set(pair) == {"e1200", "e1210"}  # closest ratings, not the front of the queue
+    p1, p2 = queue.get_next_match()
+    assert {p1["fighter_id"], p2["fighter_id"]} == {fighters["e1200"]["fighter_id"], fighters["e1210"]["fighter_id"]}
+    assert list(queue.lobby) == ["e1000", "e2000"]  # everyone else keeps waiting, FIFO intact
