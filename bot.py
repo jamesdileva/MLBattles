@@ -1,8 +1,8 @@
 from twitchio.ext import commands
 from twitchio import eventsub  # <-- New required module for v3.x chat tracking
 import sqlite3
-import random
-from factory import spawn_fighter_profile
+from factory import spawn_fighter_profile, list_fighters, get_fighter_profile
+import progression
 from database import get_db_connection, init_db
 from queue_manager import arena_queue
 import os
@@ -105,88 +105,110 @@ class SyndicateCommands(commands.Component):
 
     @commands.command(name='balance')
     async def balance_command(self, ctx: commands.Context):
-        """Command: !balance - Check current points and status."""
+        """Command: !balance - Check current points and status (grants the daily allowance if due)."""
         twitch_id = str(ctx.chatter.id)
         username = ctx.chatter.name
 
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        user = cursor.execute("SELECT points_balance, is_premium FROM users WHERE user_id = ?", (twitch_id,)).fetchone()
-        conn.close()
-
-        if not user:
+        if progression.get_balance(twitch_id) is None:
             await ctx.reply("⚠️ You haven't initialized your profile yet! Type !register first.")
             return
 
-        balance, is_premium = user
+        granted, balance = progression.grant_daily_if_due(twitch_id)
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT is_premium FROM users WHERE user_id = ?", (twitch_id,)).fetchone()
+        finally:
+            conn.close()
+        is_premium = row[0] if row else 0
         status_tier = "💎 Premium VIP" if is_premium else "Member"
-        await ctx.reply(f"📊 [{status_tier}] Current Balance: {balance} points.")
+        bonus = " (+500 daily bonus claimed!)" if granted else ""
+        await ctx.reply(f"📊 [{status_tier}] Current Balance: {balance} points.{bonus}")
+
+    def _open_match_for_betting(self):
+        """Return (match_dict, error). Opens a scheduled match for the best queued pair if needed."""
+        match = progression.latest_scheduled_match()
+        if match:
+            return match, None
+        pair = arena_queue.peek_best_pair_ids()
+        if not pair:
+            return None, "No match is in the betting window right now - fighters need to !join first."
+        fighter_ids = []
+        for uid in pair:
+            fighters = list_fighters(str(uid))
+            if not fighters:
+                return None, "Betting needs both queued fighters to have a persisted profile (ask them to create one first)."
+            fighter_ids.append(max(fighters, key=lambda f: f["tier_rating"])["fighter_id"])
+        match_id = progression.create_scheduled_match(fighter_ids[0], fighter_ids[1])
+        return progression.get_match(match_id), None
+
+    async def _place_bet(self, ctx: commands.Context):
+        """!bet <a|b> <amount|all> — wager on the next/current scheduled match (Sprint 2)."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        tokens = ctx.message.text.split()
+        if len(tokens) < 3:
+            await ctx.reply("⚠️ Usage: !bet a|b <amount>  (or !bet all-in side: !bet a all)")
+            return
+        amount_token = tokens[-1].lower()
+        side_text = " ".join(tokens[1:-1]).lower()
+
+        if progression.get_balance(twitch_id) is None:
+            await ctx.reply("⚠️ Type !register to establish a balance before wagering.")
+            return
+
+        match, error = self._open_match_for_betting()
+        if error:
+            await ctx.reply(f"⚠️ {error}")
+            return
+
+        # Resolve the side: a/b, 1/2, or the fighter's name.
+        if side_text in ("a", "1"):
+            fighter_id, odds = match["fighter_a_id"], match["odds_fighter_a"]
+        elif side_text in ("b", "2"):
+            fighter_id, odds = match["fighter_b_id"], match["odds_fighter_b"]
+        else:
+            fighter_id, odds = None, None
+            for fid, fid_odds in ((match["fighter_a_id"], match["odds_fighter_a"]), (match["fighter_b_id"], match["odds_fighter_b"])):
+                profile = get_fighter_profile(fid) if fid else None
+                if profile and profile["fighter_name"].lower() == side_text:
+                    fighter_id, odds = fid, fid_odds
+                    break
+            if fighter_id is None:
+                await ctx.reply("⚠️ Pick a side: !bet a <amount> or !bet b <amount> (check the VS screen for who's who).")
+                return
+
+        if amount_token in ("all", "allin", "all-in"):
+            amount = progression.get_balance(twitch_id)
+        else:
+            try:
+                amount = int(amount_token.replace(",", ""))
+            except ValueError:
+                await ctx.reply("❌ Please enter a valid numerical amount (or 'all').")
+                return
+
+        try:
+            wager = progression.place_wager(twitch_id, match["match_id"], fighter_id, amount)
+        except ValueError as exc:
+            await ctx.reply(f"❌ {exc}")
+            return
+
+        profile = get_fighter_profile(fighter_id)
+        picked = profile["fighter_name"] if profile else fighter_id
+        potential = int(amount * float(odds))
+        await ctx.reply(
+            f"🎲 @{username} bet {amount} points on {picked} at {float(odds):.2f}x odds "
+            f"(potential payout {potential})! Balance: {progression.get_balance(twitch_id)}"
+        )
+
+    @commands.command(name='bet')
+    async def bet_command(self, ctx: commands.Context):
+        """Command: !bet <a|b> <amount> - Wager points on the upcoming match winner."""
+        await self._place_bet(ctx)
 
     @commands.command(name='gamble')
     async def gamble_command(self, ctx: commands.Context):
-        """Command: !gamble <amount> - Risk points for a 2x payout."""
-        twitch_id = str(ctx.chatter.id)
-        username = ctx.chatter.name
-        
-        # Parse the bet amount from the message args
-        try:
-            # ctx.message.text splits into ['!gamble', '100']
-            args = ctx.message.text.split()
-            if len(args) < 2:
-                await ctx.reply("⚠️ Usage: !gamble <amount> or !gamble all")
-                return
-                
-            bet_str = args[1].lower()
-        except Exception:
-            await ctx.reply("⚠️ Usage: !gamble <amount>")
-            return
-
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        user = cursor.execute("SELECT points_balance FROM users WHERE user_id = ?", (twitch_id,)).fetchone()
-
-        if not user:
-            await ctx.reply("⚠️ Type !register to establish a balance before wagering.")
-            conn.close()
-            return
-
-        current_balance = user[0]
-
-        # Handle 'all' keyword
-        if bet_str == 'all':
-            bet = current_balance
-        else:
-            try:
-                bet = int(bet_str)
-            except ValueError:
-                await ctx.reply("❌ Please enter a valid numerical amount.")
-                conn.close()
-                return
-
-        if bet <= 0:
-            await ctx.reply("❌ Wager must be greater than 0.")
-            conn.close()
-            return
-
-        if bet > current_balance:
-            await ctx.reply(f"❌ Insufficient ledger funds. You only have {current_balance} points.")
-            conn.close()
-            return
-
-        # Roll the dice (50/50)
-        victory = random.choice([True, False])
-        
-        if victory:
-            new_balance = current_balance + bet
-            cursor.execute("UPDATE users SET points_balance = ? WHERE user_id = ?", (new_balance, twitch_id))
-            await ctx.reply(f"📈 WIN! @{username} won {bet} points! New balance: {new_balance} points.")
-        else:
-            new_balance = current_balance - bet
-            cursor.execute("UPDATE users SET points_balance = ? WHERE user_id = ?", (new_balance, twitch_id))
-            await ctx.reply(f"📉 LOSS! @{username} lost {bet} points. New balance: {new_balance} points.")
-
-        conn.commit()
-        conn.close()
+        """Command: !gamble <a|b> <amount> - now the same as !bet (the old coin flip is retired)."""
+        await self._place_bet(ctx)
 
     @commands.command(name='spawn')
     async def spawn_command(self, ctx: commands.Context):

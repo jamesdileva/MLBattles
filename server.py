@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import sqlite3
 from database import get_db_connection, init_db
+import progression
 
 # Initialize database tables on server spin-up
 init_db()
@@ -47,21 +48,16 @@ def receive_donation(payload: DonationWebhook):
     """
     conn = get_db_connection()
     cursor = conn.cursor()
-    
+
     # Check if the user exists in our ecosystem first
     user = cursor.execute("SELECT * FROM users WHERE user_id = ?", (payload.twitch_id,)).fetchone()
-    
-    if not user:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Twitch ID not found in local system database.")
-    
-    # Atomic Database Update: Flip premium flag to True (1) and add bonus points!
-    cursor.execute(
-        "UPDATE users SET is_premium = 1, points_balance = points_balance + 5000 WHERE user_id = ?",
-        (payload.twitch_id,)
-    )
-    conn.commit()
     conn.close()
+
+    if not user:
+        raise HTTPException(status_code=404, detail="Twitch ID not found in local system database.")
+
+    # Ledgered service call: premium flag + bonus points in one transaction.
+    progression.apply_donation_bonus(payload.twitch_id, external_reference_id=payload.message or None)
     
     print(f"SUCCESS: Processed ${payload.amount} donation from Twitch ID {payload.twitch_id}! Premium Unlocked.")
     return {"status": "PROCESSED", "unlocked_premium": True, "bonus_points": 5000}

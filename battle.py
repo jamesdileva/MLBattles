@@ -15,8 +15,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")  # EngineFighter creates surfa
 import argparse
 import collections
 
-from factory import baseline_stats, get_fighter_profile, record_match_result
+from factory import baseline_stats, get_fighter_profile
 from match_runner import run_match
+from progression import record_completed_match
 from simulate_match import brain_for_profile, brain_from_spec
 
 
@@ -79,10 +80,13 @@ def main():
             f"| HP {result.p1_hp}/{result.p2_hp}"
         )
 
-        # Persist W/L for DB-backed fighters (ELO/match history is Sprint 2).
+        # Persist match history + W/L + ELO for DB-backed fighters (Sprint 2).
         winner_id = p1_id if result.winner_index == 0 else p2_id if result.winner_index == 1 else None
-        loser_id = p2_id if result.winner_index == 0 else p1_id if result.winner_index == 1 else None
-        record_match_result(winner_id=winner_id, loser_id=loser_id)
+        if p1_id or p2_id:
+            record_completed_match(
+                p1_id, p2_id, winner_id=winner_id,
+                damage_a=result.damage_by_p1, damage_b=result.damage_by_p2, frames=result.frames,
+            )
 
     print("\nResults:")
     for label, agg in sorted(table.items(), key=lambda kv: (-kv[1]["wins"], kv[0])):

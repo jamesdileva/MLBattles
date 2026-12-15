@@ -6,6 +6,7 @@ import sys
 import time
 from queue_manager import arena_queue
 from fighter import EngineFighter
+from progression import create_scheduled_match, get_match, resolve_scheduled_match, start_match
 
 
 def _load_ppo_brain(path):
@@ -94,14 +95,33 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
     print("Pygame Simulation Core Initialized. Awaiting combatants...")
 
     MAX_MATCH_FRAMES = 2000  # ~33s at 60fps, mirrors arena_env truncation
+    BETTING_FRAMES = 150     # ~2.5s VS/betting window before the fight starts
     running = True
     active_match = False
+    active_match_id = None
+    betting_frames = 0
     match_frames = 0
     player_1 = None
     player_2 = None
     brain_1 = {"kind": "heuristic"}
     brain_2 = {"kind": "heuristic"}
     all_sprites = pygame.sprite.Group()
+
+    def _settle_match(winner_id):
+        nonlocal active_match_id
+        if not active_match_id:
+            return
+        try:
+            summary = resolve_scheduled_match(
+                active_match_id, winner_id=winner_id,
+                damage_a=player_2.max_hp - player_2.hp,
+                damage_b=player_1.max_hp - player_1.hp,
+                frames=match_frames,
+            )
+            print(f"MATCH SETTLED: wagers={summary['wager_count']} payouts={summary['payout_total']} refunds={summary['refund_total']}")
+        except Exception as exc:
+            print(f"WARNING: could not settle match {active_match_id} ({exc})")
+        active_match_id = None
 
     while running:
         for event in pygame.event.get():
@@ -123,6 +143,20 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
                 all_sprites.add(player_1, player_2)
                 active_match = True
                 match_frames = 0
+                active_match_id = None
+                betting_frames = 0
+                fid_1 = p1_stats.get("fighter_id")
+                fid_2 = p2_stats.get("fighter_id")
+                if fid_1 and fid_2 and fid_1 != fid_2:
+                    try:
+                        active_match_id = create_scheduled_match(fid_1, fid_2)
+                        match_row = get_match(active_match_id)
+                        betting_frames = BETTING_FRAMES
+                        print(f"BETTING OPEN for {player_1.name} (a) vs {player_2.name} (b): "
+                              f"odds {match_row['odds_fighter_a']} / {match_row['odds_fighter_b']} - !bet a|b <amount>")
+                    except Exception as exc:
+                        print(f"WARNING: could not open betting for this match ({exc}); fighting without wagers.")
+                        active_match_id = None
                 print(f"MATCH LAUNCHED: {player_1.name} VS {player_2.name}")
 
         # --- GRAPHICS CLEANSE CANVAS TICK ---
@@ -131,9 +165,17 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
 
         if active_match:
             match_frames += 1
-            # 1. COLLECT INTENTIONS FROM BRAINS
-            p1_action = choose_action(player_1, player_2, brain_1)
-            p2_action = choose_action(player_2, player_1, brain_2)
+            if betting_frames > 0:
+                # VS/betting window: fighters idle on stage while chat bets.
+                betting_frames -= 1
+                p1_action = p2_action = 0
+                if betting_frames == 0 and active_match_id:
+                    start_match(active_match_id)
+                    print("BETTING CLOSED - fight starting!")
+            else:
+                # 1. COLLECT INTENTIONS FROM BRAINS
+                p1_action = choose_action(player_1, player_2, brain_1)
+                p2_action = choose_action(player_2, player_1, brain_2)
             
             # 2. PHASE 1: DECLARE MOVEMENT & DEFENSE CODES SIMULTANEOUSLY
             player_1.apply_movement_and_defense(p1_action)
@@ -154,16 +196,26 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
             p2_lbl = font.render(f"{player_2.name} (HP: {player_2.hp})", True, player_2.color)
             screen.blit(p1_lbl, (int(player_1.pos_x) - 10, int(player_1.pos_y) - 25))
             screen.blit(p2_lbl, (int(player_2.pos_x) - 10, int(player_2.pos_y) - 25))
+            if betting_frames > 0:
+                bet_lbl = font.render("BETTING OPEN: !bet a|b <amount>", True, (0, 255, 255))
+                screen.blit(bet_lbl, (250, 40))
             
             # Evaluate knockout parameters
             if player_1.hp <= 0 or player_2.hp <= 0:
-                winner = player_1.name if player_1.hp > 0 else player_2.name
+                if player_2.hp <= 0 and player_1.hp > 0:
+                    winner_id, winner = player_1.fighter_id, player_1.name
+                elif player_1.hp <= 0 and player_2.hp > 0:
+                    winner_id, winner = player_2.fighter_id, player_2.name
+                else:
+                    winner_id, winner = None, "DRAW (double KO)"
                 print(f"MATCH DETERMINED! KO Winner: {winner}")
+                _settle_match(winner_id)
                 active_match = False
                 all_sprites.empty()
                 time.sleep(1.5)
             elif match_frames >= MAX_MATCH_FRAMES:
                 print(f"MATCH DRAW! Timeout after {match_frames} frames (no KO): {player_1.name} vs {player_2.name}")
+                _settle_match(None)
                 active_match = False
                 all_sprites.empty()
                 time.sleep(1.5)
