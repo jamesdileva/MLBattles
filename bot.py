@@ -24,7 +24,8 @@ def _require_env(name):
     if not val or val == "REPLACE_ME":
         raise RuntimeError(f"Missing required env var {name!r}. Copy .env.example to .env and fill it in (never commit .env).")
     return val
-from simulate_match import run_production_arena_loop # <-- Import your pygame function
+from chaos_director import CHAOS_ACTIONS, parse_side_arg
+from simulate_match import CHAOS_DIRECTOR, run_production_arena_loop # <-- Import your pygame function
 
 class MidnightBot(commands.Bot):
 
@@ -237,6 +238,55 @@ class SyndicateCommands(commands.Component):
     async def gamble_command(self, ctx: commands.Context):
         """Command: !gamble <a|b> <amount> - now the same as !bet (the old coin flip is retired)."""
         await self._place_bet(ctx)
+
+    async def _chaos(self, ctx: commands.Context, action: str):
+        """Queue a Chaos Director intervention for the next live frame (points economy)."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        tokens = ctx.message.text.split()
+        cost, needs_side = CHAOS_ACTIONS[action]
+        side = None
+        if needs_side:
+            if len(tokens) < 2:
+                await ctx.reply(f"⚠️ Usage: !{action} a|b  (a = left fighter, b = right fighter)")
+                return
+            side = parse_side_arg(tokens[1])
+            if side is None:
+                await ctx.reply(f"⚠️ Usage: !{action} a|b  (a = left fighter, b = right fighter)")
+                return
+        if progression.get_balance(twitch_id) is None:
+            await ctx.reply("⚠️ Type !register to establish a balance before spending points.")
+            return
+        try:
+            intervention = CHAOS_DIRECTOR.queue_intervention(twitch_id, action, side)
+        except ValueError as exc:
+            await ctx.reply(f"❌ {exc}")
+            return
+        labels = CHAOS_DIRECTOR.labels
+        if action == "laser":
+            target = "both fighters"
+        else:
+            target = labels[side] or ("left fighter" if side == 0 else "right fighter")
+        effect = {"heal": "heal", "zap": "zap", "laser": "laser sweep"}[action]
+        await ctx.reply(
+            f"🎲 @{username} triggered a {effect} on {target} for {intervention['cost']} points! "
+            f"Balance: {progression.get_balance(twitch_id)}"
+        )
+
+    @commands.command(name='heal')
+    async def heal_command(self, ctx: commands.Context):
+        """Command: !heal <a|b> - 200 pts: heal that fighter for 25 HP (live fights only)."""
+        await self._chaos(ctx, "heal")
+
+    @commands.command(name='zap')
+    async def zap_command(self, ctx: commands.Context):
+        """Command: !zap <a|b> - 300 pts: lightning deals 15 damage to that fighter (live only)."""
+        await self._chaos(ctx, "zap")
+
+    @commands.command(name='laser')
+    async def laser_command(self, ctx: commands.Context):
+        """Command: !laser - 500 pts: stage laser sweep damages both fighters (live only)."""
+        await self._chaos(ctx, "laser")
 
     @commands.command(name='spawn')
     async def spawn_command(self, ctx: commands.Context):

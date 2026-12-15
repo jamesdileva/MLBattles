@@ -6,8 +6,12 @@ from dataclasses import dataclass
 
 import pygame
 
+from chaos_director import ChaosDirector
 from queue_manager import arena_queue
 from fighter import EngineFighter  # noqa: F401  (re-exported for compatibility)
+
+# Shared with bot.py (chat thread) while this loop owns the runner (pygame thread).
+CHAOS_DIRECTOR = ChaosDirector()
 from progression import create_scheduled_match, get_match, resolve_scheduled_match, start_match
 from match_runner import MatchRunner, MatchState, RunnerConfig, brain_for_profile, brain_from_spec, choose_action  # noqa: F401
 
@@ -35,11 +39,13 @@ class HitEffects:
         self.particles = []
         self.shake = 0.0
         self.flash = [0, 0]  # frames remaining per fighter (0=P1, 1=P2)
+        self.beam_frames = 0  # laser sweep beam linger
 
     def reset(self):
         self.particles.clear()
         self.shake = 0.0
         self.flash = [0, 0]
+        self.beam_frames = 0
 
     def on_hit(self, attacker_index, defender, damage, blocked=False):
         defender_index = 1 - attacker_index
@@ -57,6 +63,37 @@ class HitEffects:
             ))
         self.particles = self.particles[-300:]
 
+    def on_chaos(self, outcome, p1, p2):
+        """Renderer feedback for a Chaos Director outcome (heal/zap/laser)."""
+        if not outcome:
+            return
+        fighters = (p1, p2)
+        action = outcome.get("action")
+
+        def burst(fighter, color, count, vy_range=(-4, 1)):
+            cx = fighter.pos_x + fighter.width / 2
+            cy = fighter.pos_y + fighter.height / 2
+            for _ in range(count):
+                self.particles.append(_Particle(
+                    x=cx + random.uniform(-8, 8), y=cy + random.uniform(-12, 12),
+                    vx=random.uniform(-3, 3), vy=random.uniform(*vy_range),
+                    life=random.randint(12, 26), color=color, size=random.randint(2, 4),
+                ))
+
+        if action == "heal" and outcome.get("healed_index") is not None:
+            burst(fighters[outcome["healed_index"]], (90, 255, 140), 14, vy_range=(-4, -1))
+        elif action == "zap" and outcome.get("side_index") is not None:
+            idx = outcome["side_index"]
+            burst(fighters[idx], (255, 220, 80), 16)
+            self.flash[idx] = 6
+            self.shake = min(9.0, self.shake + 5)
+        elif action == "laser":
+            self.beam_frames = 6
+            self.shake = min(9.0, self.shake + 8)
+            for f in fighters:
+                burst(f, (255, 160, 60), 10)
+        self.particles = self.particles[-300:]
+
     def update(self):
         alive = []
         for p in self.particles:
@@ -71,6 +108,7 @@ class HitEffects:
         if self.shake < 0.2:
             self.shake = 0.0
         self.flash = [max(0, f - 1) for f in self.flash]
+        self.beam_frames = max(0, self.beam_frames - 1)
 
     def offset(self):
         if self.shake < 1:
@@ -79,6 +117,10 @@ class HitEffects:
         return random.randint(-m, m), random.randint(-m, m)
 
     def draw(self, screen, ox=0, oy=0):
+        if self.beam_frames > 0:
+            beam_y = 264 - 40 + oy
+            pygame.draw.line(screen, (255, 160, 60), (ox, beam_y), (ox + WIDTH, beam_y), 5)
+            pygame.draw.line(screen, (255, 255, 220), (ox, beam_y), (ox + WIDTH, beam_y), 2)
         for p in self.particles:
             pygame.draw.rect(screen, p.color, (p.x + ox - p.size / 2, p.y + oy - p.size / 2, p.size, p.size))
 
@@ -188,23 +230,27 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
 
     def _on_match_end(result, match_id):
         # Runner gives a winner *index*; settlement needs the fighter id (read off the live fighters).
-        if not match_id:
-            return
-        winner_id = None
-        if result.winner_index == 0:
-            winner_id = runner.p1.fighter_id if runner.p1 else None
-        elif result.winner_index == 1:
-            winner_id = runner.p2.fighter_id if runner.p2 else None
-        try:
-            summary = resolve_scheduled_match(
-                match_id, winner_id=winner_id,
-                damage_a=result.damage_by_p1, damage_b=result.damage_by_p2, frames=result.frames,
-            )
-            print(f"MATCH SETTLED: wagers={summary['wager_count']} payouts={summary['payout_total']} refunds={summary['refund_total']}")
-        except Exception as exc:
-            print(f"WARNING: could not settle match {match_id} ({exc})")
+        if match_id:
+            winner_id = None
+            if result.winner_index == 0:
+                winner_id = runner.p1.fighter_id if runner.p1 else None
+            elif result.winner_index == 1:
+                winner_id = runner.p2.fighter_id if runner.p2 else None
+            try:
+                summary = resolve_scheduled_match(
+                    match_id, winner_id=winner_id,
+                    damage_a=result.damage_by_p1, damage_b=result.damage_by_p2, frames=result.frames,
+                )
+                print(f"MATCH SETTLED: wagers={summary['wager_count']} payouts={summary['payout_total']} refunds={summary['refund_total']}")
+            except Exception as exc:
+                print(f"WARNING: could not settle match {match_id} ({exc})")
+        # Any chaos interventions queued but never applied die with the match: refund them.
+        CHAOS_DIRECTOR.refund_pending()
+        CHAOS_DIRECTOR.clear_match()
 
     def _on_error(exc, event):
+        CHAOS_DIRECTOR.refund_pending()
+        CHAOS_DIRECTOR.clear_match()
         if event.match_id:
             try:
                 from progression import cancel_match
@@ -215,9 +261,13 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
                 print(f"WARNING: could not cancel orphaned match {event.match_id} ({cancel_exc})")
 
     def _on_event(event):
+        # Chaos acceptance follows the state machine: open only during LIVE.
+        CHAOS_DIRECTOR.set_accepting(event.state == MatchState.LIVE)
         if event.kind == "hit" and runner.p1 is not None and runner.p2 is not None:
             defender = runner.p2 if event.attacker_index == 0 else runner.p1
             effects.on_hit(event.attacker_index, defender, event.damage, blocked=event.blocked)
+        elif event.kind == "chaos" and runner.p1 is not None and runner.p2 is not None:
+            effects.on_chaos(event.chaos_outcome, runner.p1, runner.p2)
 
     runner = MatchRunner(
         RunnerConfig(),
@@ -225,6 +275,7 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
         on_betting_close=_on_betting_close,
         on_match_end=_on_match_end,
         on_error=_on_error,
+        chaos_director=CHAOS_DIRECTOR,
     )
     ghost_frac = [1.0, 1.0]
     prev_fighters = (None, None)
@@ -261,12 +312,15 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None, speedup=1, demo_mode
                         print(f"WARNING: could not open betting for this match ({exc}); fighting without wagers.")
                         match_id = None
                 effects.reset()
+                CHAOS_DIRECTOR.bind_match(match_id, p1_stats.get("fighter_name"), p2_stats.get("fighter_name"))
                 runner.load_match(p1_stats, p2_stats, brain1=brain_1, brain2=brain_2,
                                   match_id=match_id, is_demo=is_demo)
                 print(f"MATCH LAUNCHED: {runner.p1.name} VS {runner.p2.name}{' (DEMO)' if is_demo else ''}")
         elif runner.is_demo and arena_queue.peek_best_pair_ids() is not None:
             # Real challengers arrived: yield the stage immediately.
             print("Demo match aborted - real challengers queued.")
+            CHAOS_DIRECTOR.refund_pending()
+            CHAOS_DIRECTOR.clear_match()
             runner.abort()
 
         # --- ADVANCE SIMULATION ---
