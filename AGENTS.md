@@ -63,6 +63,7 @@ never contain game rules, and removing them must never break the core.
 | `server.py` | FastAPI: register + fighter create/list/detail/weights + leaderboard + training jobs + hardened donation webhook (secret header + idempotency); serves `templates/dashboard.html` (Fighter Creator UI) | `adapters/api_server.py` |
 | `templates/dashboard.html` | Single-file Fighter Creator dashboard (create/weights/train UI, no external assets) | `adapters/` web assets |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
+| `scripts/build_package.py` + `START_WINDOWS.bat` | Windows unpack-and-run zip builder + double-click bootstrap (venv/deps/.env/menu) | packaging (see `docs/PACKAGING.md`) |
 | `scripts/get_twitch_token.py` | Local OAuth helper: auth-code flow → fresh token pair in `.env` | stays in `scripts/` |
 | `archive/bootlegpokemon/` | Unrelated finished mini-game + its save — **do not touch** | stays archived |
 

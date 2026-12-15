@@ -64,6 +64,7 @@ python train.py --fighter <fighter_id> --timesteps 20000   # trains by profile w
 python battle.py --p1 fighter:<id> --p2 fighter:<id> --matches 10 --seed 0   # headless results table
 
 uvicorn server:app --reload        # API + dashboard at http://localhost:8000/dashboard
+python scripts/build_package.py    # Windows unpack zip -> dist/MLBattles-win64.zip (see docs/PACKAGING.md)
 python bot.py                      # optional: Twitch chat + arena (needs .env, see below)
 python -m pytest tests/ -q         # headless test suite (dummy SDL, no display needed)
 ```

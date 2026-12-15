@@ -211,4 +211,18 @@ Entry template:
   - CI workflow added mirroring the local gates (first GitHub run happens on push).
 - **Follow-ups / risks:**
   - Next phase: Windows unpack package (build script + bootstrap + clean-unpack proof), including the LICENSE/pyproject decisions (F9).
+
+## 2026-12-15 — Windows unpack package (main, commits e18e8f6 + this commit)
+- **Goal:** Owner-directed final phase — `MLBattles-win64.zip` an end user unpacks on Windows and runs via double-click; MIT license.
+- **Why / decisions:**
+  - Zip-of-source + `START_WINDOWS.bat` bootstrap over a PyInstaller exe: torch/pygame/twitchio bundling would be multi-GB and fragile around native DLLs and model paths; the bootstrap (find Python ≥3.11 → venv → pip install → seed `.env` → menu) is auditable, small (0.3 MB), and matches the local-first design. The batch file is CRLF-normalized by the builder (cmd.exe label safety).
+  - Builder stages `git ls-files` output only (plus LICENSE/START/starter models), so venv/.env/DB can never leak into the zip; `archive/` and `.github/` excluded. Starter models included deliberately (Sprint 0 PPO zip + league gen2 ONNX) so the unpacked copy can battle immediately.
+  - LICENSE: MIT (owner choice), `2026 MLBattles contributors`. `pyproject.toml` remains tool-config only (ruff) — flat layout retained; packaging metadata can arrive with a future `src/` migration.
+- **Verification:**
+  - `python scripts/build_package.py` → `dist/MLBattles-win64.zip` (0.3 MB, 41 entries, sha256 recorded in `dist/`); contents asserted free of venv/.env/DB/__pycache__/archive, starter models + CRLF bat present.
+  - Clean-unpack proof (temp dir, removed after): fresh venv from system Python 3.14 → `pip install -r requirements.txt` → **43 passed** (ONNX test now active via included starter model) → starter PPO wins its battle vs heuristic → fighter CLI create/list on a virgin DB → `START_WINDOWS.bat` seeds `.env`, resolves deps, menu choice 4 exits 0.
+- **Follow-ups / risks:**
+  - First-run installs still need internet + a few GB-free disk for torch wheels; cold-cache timing is machine/network dependent (proof here benefited from the local pip cache, though resolution/install itself was exercised end-to-end).
+  - Re-run `docs/PACKAGING.md`'s proof checklist whenever the builder or bootstrap changes.
+  - Roadmap + audit + polish + packaging are now all complete; next direction is owner's (new features, public release prep, or live-stream operation).
   - Owner: optionally revoke the pre-rotation access token and enable GitHub secret scanning (F1) — repo settings, not code.
