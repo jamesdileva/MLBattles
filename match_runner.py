@@ -150,16 +150,18 @@ class RunnerEvent:
     attacker_index: int | None = None  # "hit" events only: 0 = p1 dealt, 1 = p2 dealt
     damage: int = 0
     blocked: bool = False
+    chaos_outcome: dict | None = None  # "chaos" events only (Sprint 6)
 
 
 class MatchRunner:
     def __init__(self, config=None, on_event=None, on_betting_close=None,
-                 on_match_end=None, on_error=None):
+                 on_match_end=None, on_error=None, chaos_director=None):
         self.config = config or RunnerConfig()
         self.on_event = on_event
         self.on_betting_close = on_betting_close
         self.on_match_end = on_match_end
         self.on_error = on_error
+        self.chaos_director = chaos_director
 
         self.state = MatchState.STANDBY
         self.p1 = None
@@ -244,26 +246,15 @@ class MatchRunner:
 
         if self.state == MatchState.LIVE:
             self.match_frames += 1
-            a1 = choose_action(self.p1, self.p2, self.brain1)
-            a2 = choose_action(self.p2, self.p1, self.brain2)
-            hp1_before, hp2_before = self.p1.hp, self.p2.hp
-            self.p1.apply_movement_and_defense(a1)
-            self.p2.apply_movement_and_defense(a2)
-            self.sprites.update()
-            self.p1.resolve_combat(a1, opponent=self.p2)
-            self.p2.resolve_combat(a2, opponent=self.p1)
-            dealt_by_p1 = max(0, hp2_before - self.p2.hp)
-            dealt_by_p2 = max(0, hp1_before - self.p1.hp)
-            self._damage_by_p1 += dealt_by_p1
-            self._damage_by_p2 += dealt_by_p2
-            # Per-hit events drive renderer feedback (particles/shake/flash).
-            # Guarded by _emit, so observers can never break the sim.
-            if dealt_by_p1 > 0:
-                self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
-                                       attacker_index=0, damage=dealt_by_p1, blocked=self.p2.is_blocking))
-            if dealt_by_p2 > 0:
-                self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
-                                       attacker_index=1, damage=dealt_by_p2, blocked=self.p1.is_blocking))
+
+            # Chaos Director: apply at most one queued intervention per frame,
+            # before brains act. A lethal zap/laser ends the match right here.
+            if self.chaos_director is not None:
+                outcome = self.chaos_director.apply_next(self.p1, self.p2)
+                if outcome is not None:
+                    self._damage_by_p1 += outcome.get("damage_to_p2", 0)
+                    self._damage_by_p2 += outcome.get("damage_to_p1", 0)
+                    self._emit(RunnerEvent("chaos", MatchState.LIVE, match_id=self.match_id, chaos_outcome=outcome))
 
             winner_index = None
             timeout = False
@@ -274,9 +265,36 @@ class MatchRunner:
                     winner_index = 0
                 elif self.p2.hp > 0:
                     winner_index = 1
-            elif self.match_frames >= self.config.max_frames:
-                finished = True
-                timeout = True
+            else:
+                a1 = choose_action(self.p1, self.p2, self.brain1)
+                a2 = choose_action(self.p2, self.p1, self.brain2)
+                hp1_before, hp2_before = self.p1.hp, self.p2.hp
+                self.p1.apply_movement_and_defense(a1)
+                self.p2.apply_movement_and_defense(a2)
+                self.sprites.update()
+                self.p1.resolve_combat(a1, opponent=self.p2)
+                self.p2.resolve_combat(a2, opponent=self.p1)
+                dealt_by_p1 = max(0, hp2_before - self.p2.hp)
+                dealt_by_p2 = max(0, hp1_before - self.p1.hp)
+                self._damage_by_p1 += dealt_by_p1
+                self._damage_by_p2 += dealt_by_p2
+                # Per-hit events drive renderer feedback (particles/shake/flash).
+                # Guarded by _emit, so observers can never break the sim.
+                if dealt_by_p1 > 0:
+                    self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
+                                           attacker_index=0, damage=dealt_by_p1, blocked=self.p2.is_blocking))
+                if dealt_by_p2 > 0:
+                    self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
+                                           attacker_index=1, damage=dealt_by_p2, blocked=self.p1.is_blocking))
+                if self.p1.hp <= 0 or self.p2.hp <= 0:
+                    finished = True
+                    if self.p1.hp > 0:
+                        winner_index = 0
+                    elif self.p2.hp > 0:
+                        winner_index = 1
+                elif self.match_frames >= self.config.max_frames:
+                    finished = True
+                    timeout = True
 
             if finished:
                 self.result = self._build_result(winner_index, timeout)
