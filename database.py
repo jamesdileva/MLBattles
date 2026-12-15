@@ -1,5 +1,5 @@
-import sqlite3
 import os
+import sqlite3
 
 DB_FILE = "project_data.db"
 

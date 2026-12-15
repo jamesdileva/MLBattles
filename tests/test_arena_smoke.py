@@ -10,17 +10,16 @@ import sqlite3
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
-import numpy as np
-
 from datetime import datetime, timezone
+
+import numpy as np
+import pytest
 
 import database
 import factory
 import progression
-import pytest
 from arena_env import SyndicateArenaEnv
-from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
-from queue_manager import ArenaQueueManager
+from boss import BossFightRunner, boss_stats, run_boss_fight
 from bot import (
     best_fighter_for_owner,
     can_manage_boss,
@@ -28,9 +27,10 @@ from bot import (
     format_leaderboard,
     parse_create_args,
 )
-from boss import BossFightRunner, boss_stats, run_boss_fight
 from chaos_director import ChaosDirector, apply_chaos_to_fighters, parse_side_arg
-from fighter import EngineFighter, mirror_state
+from fighter import EngineFighter, _log_hit, mirror_state
+from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
+from queue_manager import ArenaQueueManager
 from simulate_match import (
     HitEffects,
     _attack_hitbox_rect,
@@ -503,8 +503,9 @@ def test_bot_parse_create_args_and_lookup_helpers(tmp_path, monkeypatch):
 
 def test_server_fighter_and_leaderboard_endpoints(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "api.db"))
-    import server as api
     from fastapi import HTTPException
+
+    import server as api
 
     created = api.create_fighter_endpoint(
         api.FighterCreate(owner_id="alice", fighter_name="ApiViper", chassis_type="SKIRMISHER",
@@ -738,9 +739,10 @@ def test_hit_effects_on_chaos():
 
 def test_donation_webhook_secret_and_idempotency(tmp_path, monkeypatch):
     _setup_betting(tmp_path, monkeypatch)
-    import server as api
     from fastapi import HTTPException
     from starlette.requests import Request
+
+    import server as api
 
     def req(secret=None):
         headers = [(b"x-webhook-secret", secret.encode())] if secret else []
@@ -771,8 +773,9 @@ def test_donation_webhook_secret_and_idempotency(tmp_path, monkeypatch):
 
 def test_dashboard_api_list_detail_weights_and_training(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "dash.db"))
-    import server as api
     from fastapi import HTTPException
+
+    import server as api
 
     created = api.create_fighter_endpoint(api.FighterCreate(owner_id="alice", fighter_name="DashViper"))
     fid = created["fighter_id"]
@@ -809,6 +812,65 @@ def test_dashboard_api_list_detail_weights_and_training(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as excinfo:
         api.training_job_endpoint("no-such-job")
     assert excinfo.value.status_code == 404
+
+
+def test_api_token_guard_and_train_path_constraints(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "hardening.db"))
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    import server as api
+
+    fighter = factory.create_fighter("alice", "Guarded")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+
+    with pytest.raises(HTTPException) as excinfo:
+        api.create_fighter_endpoint(api.FighterCreate(owner_id="alice", fighter_name="Nope"),
+                                    request=SimpleNamespace(headers={}))
+    assert excinfo.value.status_code == 401
+
+    ok = api.create_fighter_endpoint(api.FighterCreate(owner_id="alice", fighter_name="Guarded2"),
+                                     request=SimpleNamespace(headers={"x-api-token": "s3cret"}))
+    assert ok["fighter_name"] == "Guarded2"
+
+    # Training path must stay under trained_models/
+    monkeypatch.setattr(api, "_start_training_job", lambda job: job.update(status="completed"))
+    good_req = SimpleNamespace(headers={"x-api-token": "s3cret"})
+    for bad_out in ("../evil", "/tmp/evil", "premade/model"):
+        with pytest.raises(HTTPException) as excinfo:
+            api.train_fighter_endpoint(fighter["fighter_id"],
+                                       api.FighterTrain(timesteps=2000, out=bad_out), request=good_req)
+        assert excinfo.value.status_code == 422
+
+    job = api.train_fighter_endpoint(fighter["fighter_id"],
+                                     api.FighterTrain(timesteps=2000, out="trained_models/ok_model"),
+                                     request=good_req)
+    assert job["status"] == "completed" and job["out"] == "trained_models/ok_model"
+
+    # Job cap: two fake running jobs block a third.
+    fake_ids = []
+    try:
+        for i in range(2):
+            fid = f"fake-job-{i}"
+            fake_ids.append(fid)
+            api._training_jobs[fid] = {"job_id": fid, "status": "running", "fighter_id": fighter["fighter_id"],
+                                       "timesteps": 1000, "out": "trained_models/x"}
+        with pytest.raises(HTTPException) as excinfo:
+            api.train_fighter_endpoint(fighter["fighter_id"], api.FighterTrain(timesteps=2000), request=good_req)
+        assert excinfo.value.status_code == 429
+    finally:
+        for fid in fake_ids:
+            api._training_jobs.pop(fid, None)
+
+
+def test_quiet_hits_env_gate(capsys, monkeypatch):
+    monkeypatch.delenv("MLBATTLES_QUIET_HITS", raising=False)
+    _log_hit("loud hit")
+    assert "loud hit" in capsys.readouterr().out
+    monkeypatch.setenv("MLBATTLES_QUIET_HITS", "1")
+    _log_hit("quiet hit")
+    assert "quiet hit" not in capsys.readouterr().out
 
 
 def test_dashboard_route_serves_page():

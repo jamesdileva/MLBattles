@@ -1,15 +1,19 @@
-from twitchio.ext import commands
-from twitchio import eventsub  # <-- New required module for v3.x chat tracking
-import sqlite3
-from factory import CHASSIS, baseline_stats, spawn_fighter_profile, list_fighters, get_fighter_profile
-from boss import BOSS_MANAGER, boss_stats
-from match_runner import brain_for_profile, brain_from_spec
-import progression
-import simulate_match
-from database import get_db_connection, init_db
-from queue_manager import arena_queue
 import os
 import threading  # <-- Add this at the top of bot.py if not there
+
+from twitchio import eventsub  # <-- New required module for v3.x chat tracking
+from twitchio.ext import commands
+
+import progression
+import simulate_match
+from boss import BOSS_MANAGER, boss_stats
+from chaos_director import CHAOS_ACTIONS, parse_side_arg
+from database import get_db_connection, init_db
+from factory import CHASSIS, baseline_stats, get_fighter_profile, list_fighters, spawn_fighter_profile
+from match_runner import brain_for_profile, brain_from_spec
+from queue_manager import arena_queue
+from simulate_match import CHAOS_DIRECTOR, run_production_arena_loop  # <-- Import your pygame function
+
 
 def _load_dotenv(path=".env"):
     """Minimal .env loader (KEY=VALUE per line) so no extra dependency is needed."""
@@ -27,8 +31,7 @@ def _require_env(name):
     if not val or val == "REPLACE_ME":
         raise RuntimeError(f"Missing required env var {name!r}. Copy .env.example to .env and fill it in (never commit .env).")
     return val
-from chaos_director import CHAOS_ACTIONS, parse_side_arg
-from simulate_match import CHAOS_DIRECTOR, run_production_arena_loop # <-- Import your pygame function
+
 
 class MidnightBot(commands.Bot):
 
@@ -158,7 +161,6 @@ class SyndicateCommands(commands.Component):
     async def balance_command(self, ctx: commands.Context):
         """Command: !balance - Check current points and status (grants the daily allowance if due)."""
         twitch_id = str(ctx.chatter.id)
-        username = ctx.chatter.name
 
         if progression.get_balance(twitch_id) is None:
             await ctx.reply("⚠️ You haven't initialized your profile yet! Type !register first.")
@@ -238,7 +240,7 @@ class SyndicateCommands(commands.Component):
                 return
 
         try:
-            wager = progression.place_wager(twitch_id, match["match_id"], fighter_id, amount)
+            progression.place_wager(twitch_id, match["match_id"], fighter_id, amount)
         except ValueError as exc:
             await ctx.reply(f"❌ {exc}")
             return

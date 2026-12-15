@@ -1,11 +1,12 @@
+import random
+
 import gymnasium as gym
-from gymnasium import spaces
 import numpy as np
 import pygame
-import random
-import time
+from gymnasium import spaces
 
 from fighter import EngineFighter, mirror_state, normalize_style_weights
+
 
 class SyndicateArenaEnv(gym.Env):
     """

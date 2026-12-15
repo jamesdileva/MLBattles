@@ -8,14 +8,14 @@ import pygame
 
 from boss import BOSS_MANAGER
 from chaos_director import ChaosDirector
-from queue_manager import arena_queue
 from fighter import EngineFighter  # noqa: F401  (re-exported for compatibility)
+from match_runner import MatchRunner, MatchState, RunnerConfig, brain_for_profile, brain_from_spec, choose_action  # noqa: F401
+from progression import create_scheduled_match, get_match, resolve_scheduled_match, start_match
+from queue_manager import arena_queue
 
 # Shared with bot.py (chat thread) while this loop owns the runner (pygame thread).
 CHAOS_DIRECTOR = ChaosDirector()
 ACTIVE_RUNNER = None  # set by the live loop; bot checks STANDBY before !bossstart
-from progression import create_scheduled_match, get_match, resolve_scheduled_match, start_match
-from match_runner import MatchRunner, MatchState, RunnerConfig, brain_for_profile, brain_from_spec, choose_action  # noqa: F401
 
 WIDTH, HEIGHT = 800, 400
 FLOOR_Y = 264

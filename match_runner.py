@@ -20,12 +20,11 @@ for speedup). Rendering reads `runner.p1` / `runner.p2` / `runner.state`.
 """
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 
-import pygame
-
 import numpy as np
+import pygame
 
 from fighter import EngineFighter, mirror_state
 

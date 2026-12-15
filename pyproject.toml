@@ -1,0 +1,17 @@
+# Tool configuration only for now (flat-module layout; packaging may add
+# [project]/build metadata in the Windows-package phase).
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+# Errors + pyflakes + import sorting. Deliberately NOT enabled: BLE/S110
+# (blind-except guards are intentional in runner/crash-recovery paths),
+# SIM/PLR style suggestions, and E501 line length.
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"archive/**" = ["ALL"]
+# Legacy compact one-line dispatch style in the fighter hot path.
+"fighter.py" = ["E701"]
