@@ -11,7 +11,11 @@ from fighter import EngineFighter
 def _load_ppo_brain(path):
     from stable_baselines3 import PPO
 
-    return {"kind": "ppo", "model": PPO.load(path), "path": path}
+    # Sample from the trained policy rather than argmax: greedy PPO-vs-PPO
+    # deadlocks (each policy's argmax at spawn is a constant attack/block at
+    # range), while the sampled distribution is what training optimized and
+    # produces watchable fights. enjoy.py/eval can still force deterministic.
+    return {"kind": "ppo", "model": PPO.load(path), "path": path, "deterministic": False}
 
 
 def brain_from_spec(spec):
@@ -42,15 +46,40 @@ def brain_for_profile(stats, override_spec=None):
     return {"kind": "heuristic"}
 
 
+def _mirrored_state(state):
+    """Mirror a 7-dim fighter state left<->right (x 800-x, vx negated).
+
+    Models are trained as P1 spawning on the left; feeding a P2 model's
+    observation mirrored puts it in that canonical orientation regardless
+    of which side of the arena it currently occupies.
+    """
+    mirrored = np.array(state, dtype=np.float32)
+    mirrored[0] = 800.0 - mirrored[0]
+    mirrored[2] = -mirrored[2]
+    return mirrored
+
+
 def choose_action(fighter, opponent, brain=None):
-    """Pick an action id (0-6) from a fighter's brain: heuristic or loaded PPO policy."""
+    """Pick an action id (0-6) from a fighter's brain: heuristic or loaded PPO policy.
+
+    A PPO brain may set "mirror": True (used for the P2 side) to canonicalize
+    its observation; the predicted left/right actions are then swapped back
+    into real-world direction (other actions are direction-symmetric; dash
+    follows the fighter's real facing, which the mirrored state represents).
+    """
     if brain and brain.get("kind") == "ppo":
-        obs = np.concatenate([
-            fighter.export_to_numpy_state(),
-            opponent.export_to_numpy_state(),
-        ]).astype(np.float32)
-        action, _ = brain["model"].predict(obs, deterministic=True)
-        return int(np.asarray(action).reshape(-1)[0]) % 7
+        me = fighter.export_to_numpy_state()
+        opp = opponent.export_to_numpy_state()
+        mirrored = bool(brain.get("mirror"))
+        if mirrored:
+            me = _mirrored_state(me)
+            opp = _mirrored_state(opp)
+        obs = np.concatenate([me, opp]).astype(np.float32)
+        action, _ = brain["model"].predict(obs, deterministic=brain.get("deterministic", True))
+        action = int(np.asarray(action).reshape(-1)[0]) % 7
+        if mirrored:
+            action = {1: 2, 2: 1}.get(action, action)
+        return action
     return fighter.get_heuristic_action(opponent)
 
 
@@ -64,8 +93,10 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
 
     print("Pygame Simulation Core Initialized. Awaiting combatants...")
 
+    MAX_MATCH_FRAMES = 2000  # ~33s at 60fps, mirrors arena_env truncation
     running = True
     active_match = False
+    match_frames = 0
     player_1 = None
     player_2 = None
     brain_1 = {"kind": "heuristic"}
@@ -86,9 +117,12 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
                 player_2 = EngineFighter(p2_stats, spawn_x=550, spawn_y=200)
                 brain_1 = brain_for_profile(p1_stats, brain_p1)
                 brain_2 = brain_for_profile(p2_stats, brain_p2)
+                if brain_2.get("kind") == "ppo":
+                    brain_2 = {**brain_2, "mirror": True}
                 all_sprites.empty()
                 all_sprites.add(player_1, player_2)
                 active_match = True
+                match_frames = 0
                 print(f"MATCH LAUNCHED: {player_1.name} VS {player_2.name}")
 
         # --- GRAPHICS CLEANSE CANVAS TICK ---
@@ -96,6 +130,7 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
         pygame.draw.line(screen, (35, 38, 48), (0, 264), (WIDTH, 264), 2)
 
         if active_match:
+            match_frames += 1
             # 1. COLLECT INTENTIONS FROM BRAINS
             p1_action = choose_action(player_1, player_2, brain_1)
             p2_action = choose_action(player_2, player_1, brain_2)
@@ -124,6 +159,11 @@ def run_production_arena_loop(brain_p1=None, brain_p2=None):
             if player_1.hp <= 0 or player_2.hp <= 0:
                 winner = player_1.name if player_1.hp > 0 else player_2.name
                 print(f"MATCH DETERMINED! KO Winner: {winner}")
+                active_match = False
+                all_sprites.empty()
+                time.sleep(1.5)
+            elif match_frames >= MAX_MATCH_FRAMES:
+                print(f"MATCH DRAW! Timeout after {match_frames} frames (no KO): {player_1.name} vs {player_2.name}")
                 active_match = False
                 all_sprites.empty()
                 time.sleep(1.5)
