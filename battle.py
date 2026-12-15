@@ -33,6 +33,10 @@ def resolve_spec(spec):
         path = spec[len("ppo:"):]
         stats = baseline_stats(name=f"PPO:{os.path.basename(path)}")
         return stats, brain_from_spec(spec), stats["fighter_name"], None
+    if spec.startswith("onnx:"):
+        path = spec[len("onnx:"):]
+        stats = baseline_stats(name=f"ONNX:{os.path.basename(path)}")
+        return stats, brain_from_spec(spec), stats["fighter_name"], None
     if spec == "heuristic":
         stats = baseline_stats(name="Heuristic")
         return stats, {"kind": "heuristic"}, stats["fighter_name"], None

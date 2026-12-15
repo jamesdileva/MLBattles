@@ -161,8 +161,8 @@ def create_fighter(owner_id, fighter_name, chassis_type="STRIKER", gem_motif="NE
     if chassis_type not in CHASSIS:
         raise ValueError(f"unknown chassis_type {chassis_type!r} (allowed: {sorted(CHASSIS)})")
     brain = (brain or "heuristic").lower()
-    if brain not in ("heuristic", "ppo"):
-        raise ValueError(f"unknown brain {brain!r} (allowed: heuristic, ppo)")
+    if brain not in ("heuristic", "ppo", "onnx"):
+        raise ValueError(f"unknown brain {brain!r} (allowed: heuristic, ppo, onnx)")
     weights = _validated_weights(weights)
 
     init_db()
@@ -259,8 +259,8 @@ def set_fighter_status(fighter_id, status):
 def update_fighter_brain(fighter_id, brain, brain_model=None, status=None):
     """Point a fighter at a (new) brain/model, optionally setting status too."""
     brain = (brain or "").lower()
-    if brain not in ("heuristic", "ppo"):
-        raise ValueError(f"unknown brain {brain!r} (allowed: heuristic, ppo)")
+    if brain not in ("heuristic", "ppo", "onnx"):
+        raise ValueError(f"unknown brain {brain!r} (allowed: heuristic, ppo, onnx)")
     init_db()
     conn = get_db_connection()
     try:
