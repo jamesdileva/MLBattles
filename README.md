@@ -31,35 +31,47 @@ Streaming is an **optional social layer** on top of the same core, not the core 
 Design rule: *every feature must work headless / solo before it gets a chat command or a webpage.*
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the sprint plan and what to build next.
 
-## Current state (prototype)
+## Current state
+
+All Roadmap sprints (0–6) are implemented; `docs/AUDIT.md` tracks the polish backlog.
 
 | Piece | Status |
 |---|---|
 | 2D fighter physics (move/jump/attack/block/air-dash, HP) | ✅ `fighter.py` (`EngineFighter`) |
-| Heuristic opponent ("eyes": approach / strike / block / dash) | ✅ `fighter.py:get_heuristic_action` |
-| Gymnasium env for RL (7 actions, 14-dim obs, reward shaping) | ✅ `arena_env.py` |
-| PPO training | ⚠️ `train.py` still trains the *old* engine — see Roadmap Sprint 0 |
-| Local arena loop (queue → match → KO → next match) | ✅ prototype in `simulate_match.py` (heuristic vs heuristic only) |
-| SQLite users/points | ✅ `database.py` (users table only) |
-| FastAPI register + donation webhook | ✅ `server.py` (prototype) |
-| Twitch bot (twitchio v3) | ⚠️ prototype in `bot.py`; `!register` is a stub, `!gamble` is a coin flip |
+| Heuristic brain (style-weighted approach/strike/block/dash) | ✅ `fighter.py:get_heuristic_action` |
+| Gymnasium env + style-weighted rewards (7 actions, 14-dim obs) | ✅ `arena_env.py` |
+| PPO training (plain, per-fighter, self-play league) | ✅ `train.py --fighter <id>`, `league.py` |
+| Match runner (BETTING→LIVE→KO→RESULT, callbacks, crash recovery) | ✅ `match_runner.py` |
+| Live arena window (HUD, hit effects, boss mode, chaos) | ✅ `simulate_match.py`, `boss.py`, `chaos_director.py` |
+| Persistence (fighters/matches/wagers/ledger, ELO, daily grant) | ✅ `database.py`, `factory.py`, `progression.py` |
+| Headless battle CLI + league evaluator | ✅ `battle.py` (`heuristic\|ppo:\|onnx:\|fighter:`) |
+| ONNX export/runtime | ✅ `onnx_policy.py`, `scripts/export_onnx.py` |
+| FastAPI + Fighter Creator dashboard | ✅ `server.py`, `templates/dashboard.html` (`/dashboard`) |
+| Twitch bot (chat commands, bets, chaos, boss) | ✅ `bot.py` — optional adapter; the game runs without it |
 
-## Run it (prototype, as-is today)
+## Run it (Windows / PowerShell)
 
 ```powershell
 python -m venv venv
-venv\Scripts\activate
+venv\Scripts\Activate.ps1          # or call .\venv\Scripts\python.exe directly
 pip install -r requirements.txt
 
-python simulate_match.py   # arena window; needs 2 fighters queued — easiest via the bot's !mockpush
-python train.py            # trains PPO on the legacy env (Sprint 0 unifies this onto arena_env.py)
-uvicorn server:app --reload  # optional API on localhost:8000 — Fighter Creator dashboard at http://localhost:8000/dashboard
+python simulate_match.py --demo --speedup 4        # attract mode, no chat needed
+python simulate_match.py --p1 ppo:trained_models/syndicate_ppo_v1 --p2 heuristic
+
+python scripts/fighters.py create --owner alice --name Viper --chassis STRIKER
+python train.py --fighter <fighter_id> --timesteps 20000   # trains by profile weights, saves model back
+python battle.py --p1 fighter:<id> --p2 fighter:<id> --matches 10 --seed 0   # headless results table
+
+uvicorn server:app --reload        # API + dashboard at http://localhost:8000/dashboard
+python bot.py                      # optional: Twitch chat + arena (needs .env, see below)
+python -m pytest tests/ -q         # headless test suite (dummy SDL, no display needed)
 ```
 
-Target layout after Sprint 0 (see Roadmap): a `src/mlbattles/` package with
-`arena/` (fighter + gym env), `training/`, `services/` (db/factory/queue),
-and `adapters/` (twitch bot, API server) — so the simulator can run with no
-Twitch, no FastAPI, and no display at all.
+Layout notes: modules are flat at the repo root by design (the `src/mlbattles/`
+package migration in `docs/ROADMAP.md` §3 is incremental/future). The simulator
+core (`fighter`/`arena_env`/`match_runner`/`progression`) runs with no Twitch,
+no FastAPI, and no display (headless/dummy SDL).
 
 ## Docs
 

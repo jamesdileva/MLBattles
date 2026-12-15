@@ -1,5 +1,13 @@
-import pygame
+import os
+
 import numpy as np
+import pygame
+
+
+def _log_hit(message):
+    """Hit/block/dash combat logging; set MLBATTLES_QUIET_HITS=1 to silence (training/eval)."""
+    if os.getenv("MLBATTLES_QUIET_HITS", "").strip().lower() not in ("1", "true", "yes"):
+        print(message)
 
 
 def normalize_style_weights(weights=None):
@@ -171,7 +179,7 @@ class EngineFighter(pygame.sprite.Sprite):
             dash_force = self.speed_stat * 3.0
             self.vx = dash_force if self.facing_right else -dash_force
             self.vy = -1.5 
-            print(f"AIR DASH ENGAGED: {self.name} zipped through the atmosphere!")
+            _log_hit(f"AIR DASH ENGAGED: {self.name} zipped through the atmosphere!")
 
     def trigger_attack(self, opponent: 'EngineFighter'):
         if self.attack_cooldown == 0:
@@ -189,10 +197,10 @@ class EngineFighter(pygame.sprite.Sprite):
                 
                 if opponent.is_blocking:
                     final_damage = max(1, int(base_damage * 0.25))
-                    print(f"BLOCKED! {opponent.name} absorbed the hit! Took only {final_damage} DMG.")
+                    _log_hit(f"BLOCKED! {opponent.name} absorbed the hit! Took only {final_damage} DMG.")
                 else:
                     final_damage = base_damage
-                    print(f"DIRECT HIT! {self.name} struck {opponent.name} for {final_damage} DMG!")
+                    _log_hit(f"DIRECT HIT! {self.name} struck {opponent.name} for {final_damage} DMG!")
                     
                 opponent.hp -= final_damage
                 if opponent.hp < 0: opponent.hp = 0
