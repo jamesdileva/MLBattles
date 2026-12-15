@@ -50,6 +50,7 @@ never contain game rules, and removing them must never break the core.
 | `database.py` | SQLite connection + `users`/`fighters`/`matches`/`wagers`/`ledger_transactions` tables | `services/database.py` |
 | `factory.py` | Persisted profiles (`create_fighter`/`get_fighter_profile`/`list_fighters`) + points/premium modifiers; ephemeral `spawn_fighter_profile` for the Twitch queue | `services/factory.py` |
 | `progression.py` | **Single writer** for points/ELO/W-L: ledger credits, match lifecycle, wager escrow/payout/refund, daily grant, leaderboard/stats | `services/progression.py` |
+| `chaos_director.py` | Mid-match interventions (`!heal`/`!zap`/`!laser`): ledger-charged queue applied by the runner per LIVE frame, refunds on match end | `services/chaos_director.py` |
 | `match_runner.py` | `MatchRunner` state machine (STANDBY→BETTING→LIVE→KO→RESULT, callbacks, crash recovery) + `run_match()` → `MatchResult`; also owns brain helpers (`brain_from_spec`/`choose_action`, P2 mirroring) | `services/match_runner.py` |
 | `battle.py` | Headless battle CLI (`heuristic\|ppo:<path>\|fighter:<id>`, aggregate table) | `scripts/` or training tooling |
 | `scripts/fighters.py` | Local fighter CLI: create/list/show | stays in `scripts/` |

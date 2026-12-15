@@ -27,6 +27,7 @@ from bot import (
     format_leaderboard,
     parse_create_args,
 )
+from chaos_director import ChaosDirector, apply_chaos_to_fighters, parse_side_arg
 from fighter import EngineFighter
 from simulate_match import (
     HitEffects,
@@ -517,6 +518,113 @@ def test_server_fighter_and_leaderboard_endpoints(tmp_path, monkeypatch):
 
     board = api.leaderboard_endpoint(limit=5)
     assert board["leaders"][0]["fighter_name"] == "ApiViper"
+
+
+def test_apply_chaos_effects_and_parse_side():
+    assert parse_side_arg("a") == 0 and parse_side_arg("B") == 1 and parse_side_arg("p2") == 1
+    assert parse_side_arg("middle") is None
+
+    p1 = EngineFighter(factory.baseline_stats("A"), spawn_x=200, spawn_y=200)
+    p2 = EngineFighter(factory.baseline_stats("B"), spawn_x=550, spawn_y=200)
+
+    p1.hp = 50
+    outcome = apply_chaos_to_fighters("heal", 0, p1, p2)
+    assert p1.hp == 75 and outcome["healed"] == 25
+    p1.hp = p1.max_hp - 5
+    apply_chaos_to_fighters("heal", 0, p1, p2)
+    assert p1.hp == p1.max_hp  # capped
+
+    p2.is_blocking = True
+    outcome = apply_chaos_to_fighters("zap", 1, p1, p2)
+    assert outcome["blocked"] is True and outcome["damage_to_p2"] == 3 and p2.hp == p2.max_hp - 3
+
+    p1.is_blocking = p2.is_blocking = False
+    outcome = apply_chaos_to_fighters("laser", None, p1, p2)
+    assert outcome["damage_to_p1"] == 12 and outcome["damage_to_p2"] == 12
+
+    with pytest.raises(ValueError):
+        apply_chaos_to_fighters("nuke", 0, p1, p2)
+    with pytest.raises(ValueError):
+        apply_chaos_to_fighters("heal", None, p1, p2)
+
+
+def test_director_queue_charges_applies_and_refunds(tmp_path, monkeypatch):
+    _setup_betting(tmp_path, monkeypatch)
+    director = ChaosDirector()
+    with pytest.raises(ValueError, match="live fight"):
+        director.queue_intervention("bettor", "heal", 0)  # not bound/accepting yet
+
+    director.bind_match("match-1", "Alpha", "Beta")
+    director.set_accepting(True)
+    queued = director.queue_intervention("bettor", "heal", 0)
+    assert queued["cost"] == 200
+    assert progression.get_balance("bettor") == 300
+    assert director.pending_count == 1
+
+    p1 = EngineFighter(factory.baseline_stats("A"), spawn_x=200, spawn_y=200)
+    p2 = EngineFighter(factory.baseline_stats("B"), spawn_x=550, spawn_y=200)
+    p1.hp = 50
+    outcome = director.apply_next(p1, p2)
+    assert outcome["healed"] == 25 and outcome["user_id"] == "bettor"
+    assert director.pending_count == 0
+
+    director.queue_intervention("bettor", "heal", 1)  # 200 more -> balance 100
+    assert progression.get_balance("bettor") == 100
+    assert director.refund_pending() == 200  # match ended before applying: full refund
+    assert progression.get_balance("bettor") == 300
+    assert director.pending_count == 0
+
+
+def test_director_insufficient_and_refund(tmp_path, monkeypatch):
+    _setup_betting(tmp_path, monkeypatch)
+    director = ChaosDirector()
+    director.bind_match("match-1", "Alpha", "Beta")
+    director.set_accepting(True)
+
+    director.queue_intervention("bettor", "heal", 0)  # 200 spent -> 300 left
+    with pytest.raises(ValueError, match="insufficient"):
+        director.queue_intervention("bettor", "laser", None)  # 500 > 300
+    assert director.pending_count == 1  # failed charge queued nothing
+
+    refunded = director.refund_pending()
+    assert refunded == 200
+    assert progression.get_balance("bettor") == 500
+    assert director.pending_count == 0
+    assert any(r["transaction_type"] == "CHAOS_REFUND" for r in progression.ledger_history("bettor", limit=10))
+
+
+def test_runner_applies_lethal_chaos(tmp_path, monkeypatch):
+    _setup_betting(tmp_path, monkeypatch)
+    director = ChaosDirector()
+    director.bind_match("match-chaos", "Alpha", "Beta")
+    director.set_accepting(True)
+    director.queue_intervention("bettor", "zap", 1)  # 300 pts, balance 500 -> 200
+
+    events = []
+    runner = MatchRunner(
+        RunnerConfig(betting_frames=0, ko_frames=5, result_frames=5),
+        on_event=lambda e: events.append(e),
+        chaos_director=director,
+    )
+    runner.load_match(factory.baseline_stats("Alpha"), factory.baseline_stats("Beta"))
+    runner.p2.hp = 10  # lethal zap range
+    runner.step()
+
+    assert runner.state == MatchState.KO
+    assert runner.result.winner_index == 0
+    chaos_events = [e for e in events if e.kind == "chaos"]
+    assert chaos_events and chaos_events[0].chaos_outcome["action"] == "zap"
+    assert progression.get_balance("bettor") == 200
+
+
+def test_hit_effects_on_chaos():
+    p1 = EngineFighter(factory.baseline_stats("A"), spawn_x=200, spawn_y=200)
+    p2 = EngineFighter(factory.baseline_stats("B"), spawn_x=550, spawn_y=200)
+    effects = HitEffects()
+    effects.on_chaos({"action": "laser", "side_index": None}, p1, p2)
+    assert effects.beam_frames == 6 and effects.shake > 0 and len(effects.particles) > 0
+    effects.update()
+    assert effects.beam_frames == 5
 
 
 def test_donation_webhook_secret_and_idempotency(tmp_path, monkeypatch):

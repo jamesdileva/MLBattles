@@ -135,3 +135,17 @@ Entry template:
   - Sprint 6 backlog: mid-match interventions, boss mode, web fighter-creator dashboard, self-play league training.
   - Webhook: add actual Ko-fi/Streamlabs signature verification when a real payment path is chosen; consider rate limiting if the tunnel is ever public.
   - `!create` only supports name+chassis from chat (weights via CLI/dashboard) — deliberate, keeps chat UX one-liners.
+
+## 2026-12-15 — Sprint 6.1: Chaos Director mid-match interventions (main, commits f9c3b02, 145be5f, a1b6d7b + this commit)
+- **Goal:** Roadmap Sprint 6 backlog item 1 — viewers spend points to affect a live fight (`!heal`/`!zap`/`!laser`), via `MatchRunner` events/hooks, ledgered.
+- **Why / decisions:**
+  - Charge-at-queue (escrow, like bets): `queue_intervention` debits via atomic `progression.spend_points` (`CHAOS_SPEND`) before enqueueing, so an applied intervention is always paid for; anything still pending at match end/error/demo-abort is refunded (`CHAOS_REFUND`). One intervention applies per LIVE frame (prevents same-frame burst stacking); a lethal zap/laser ends the match before brains act that frame.
+  - Effects are pure fighter mutations in `chaos_director.apply_chaos_to_fighters` (heal caps at max HP; zap/laser damage quarters vs blocking, mirrors combat) — service, runner hook, and renderer are independently testable. Points only for now; bits/donation-paid chaos waits on the Sprint 5 webhook hardening path.
+  - The director is a module-level singleton shared between the bot (chat) thread and the pygame/runner thread, guarded by a lock; acceptance follows runner state (LIVE only), bound per match with side labels for chat replies.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 31 passed (effects incl. heal cap/blocked zap/laser-both, queue escrow + insufficient-funds + refund ledgering, lethal zap through the runner with chaos event, renderer `on_chaos`).
+  - Cross-thread live smoke (temp script): demo loop at 4×, `queue_intervention("zap")` from the main thread while accepting → pending 1 → applied (pending 0), balance 500→200, clean quit. Live owner chat test (`!heal a` etc. during a streamed fight) still recommended.
+- **Follow-ups / risks:**
+  - Items 2–4 next, one at a time per owner direction: Boss Fight mode, web fighter-creator dashboard, self-play league training + ONNX/cloud.
+  - Chaos damage counts toward match damage stats (audience-inflicted) — acceptable for streaks/recap, revisit if stat purity matters.
+  - No rate limiting per user (a wealthy chatter can chain zaps frame-by-frame at 300 pts each); tune costs/cooldowns from live play.
