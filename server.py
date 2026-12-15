@@ -1,7 +1,14 @@
 import hmac
 import os
+import re
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import factory
@@ -35,12 +42,22 @@ class FighterCreate(BaseModel):
     weights: dict | None = None
 
 
+class FighterWeights(BaseModel):
+    weights: dict
+
+
+class FighterTrain(BaseModel):
+    timesteps: int = 20000
+    out: str | None = None
+
+
 def _fighter_summary(stats):
     return {
         "fighter_id": stats["fighter_id"],
         "fighter_name": stats["fighter_name"],
         "owner_id": stats["owner_id"],
         "chassis_type": stats["chassis_type"],
+        "gem_motif": stats.get("gem_motif"),
         "style_weights": stats["style_weights"],
         "brain": stats["brain"],
         "hp": stats["hp"],
@@ -77,6 +94,109 @@ def create_fighter_endpoint(payload: FighterCreate):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return {"status": "QUEUED_FOR_TRAINING", **_fighter_summary(stats)}
+
+
+@app.get("/api/v1/fighters")
+def list_fighters_endpoint(owner_id: str | None = None):
+    """List persisted fighters (optionally one owner's), dashboard/CLI parity."""
+    return {"fighters": [_fighter_summary(f) for f in factory.list_fighters(owner_id)]}
+
+
+@app.get("/api/v1/fighters/{fighter_id}")
+def fighter_detail_endpoint(fighter_id: str):
+    stats = progression.fighter_stats(fighter_id)
+    if stats is None:
+        raise HTTPException(status_code=404, detail="fighter not found")
+    return {
+        **_fighter_summary(stats),
+        "total_wins": stats["total_wins"],
+        "total_losses": stats["total_losses"],
+        "matches_played": stats["matches_played"],
+        "matches_won": stats["matches_won"],
+        "matches_drawn": stats["matches_drawn"],
+        "brain_model": stats["brain_model"],
+        "status": stats["status"],
+    }
+
+
+@app.put("/api/v1/fighters/{fighter_id}/weights")
+def update_fighter_weights_endpoint(fighter_id: str, payload: FighterWeights):
+    """Replace a fighter's style weights (dashboard sliders)."""
+    try:
+        stats = factory.update_fighter_weights(fighter_id, payload.weights)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if stats is None:
+        raise HTTPException(status_code=404, detail="fighter not found")
+    return _fighter_summary(stats)
+
+
+# --- Background training jobs (dashboard Train button) ---
+_training_jobs = {}
+_training_lock = threading.Lock()
+
+
+def _run_training_job(job):
+    job["status"] = "running"
+    try:
+        result = subprocess.run(
+            [sys.executable, "train.py", "--fighter", job["fighter_id"],
+             "--timesteps", str(job["timesteps"]), "--out", job["out"]],
+            cwd=str(Path(__file__).resolve().parent),
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "training failed")[-2000:])
+        job["status"] = "completed"
+    except Exception as exc:  # noqa: BLE001 - recorded on the job for polling
+        job["status"] = "failed"
+        job["error"] = str(exc)
+
+
+def _start_training_job(job):
+    threading.Thread(target=_run_training_job, args=(job,), daemon=True).start()
+
+
+def _train_out_path(fighter):
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", fighter["fighter_name"]).strip("_").lower()[:24] or "fighter"
+    return f"trained_models/{slug}_{fighter['fighter_id'][:8]}"
+
+
+@app.post("/api/v1/fighters/{fighter_id}/train", status_code=202)
+def train_fighter_endpoint(fighter_id: str, payload: FighterTrain):
+    """Start background PPO training for a persisted fighter (poll GET /training/{job_id})."""
+    fighter = factory.get_fighter_profile(fighter_id)
+    if fighter is None:
+        raise HTTPException(status_code=404, detail="fighter not found")
+    if not 1000 <= payload.timesteps <= 500000:
+        raise HTTPException(status_code=422, detail="timesteps must be between 1000 and 500000")
+    job = {
+        "job_id": str(uuid.uuid4()),
+        "status": "queued",
+        "fighter_id": fighter_id,
+        "timesteps": payload.timesteps,
+        "out": payload.out or _train_out_path(fighter),
+    }
+    with _training_lock:
+        _training_jobs[job["job_id"]] = job
+    _start_training_job(job)
+    return dict(job)
+
+
+@app.get("/api/v1/training/{job_id}")
+def training_job_endpoint(job_id: str):
+    with _training_lock:
+        job = _training_jobs.get(job_id)
+        snapshot = dict(job) if job else None
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="training job not found")
+    return snapshot
+
+
+@app.get("/dashboard")
+def dashboard():
+    """Fighter Creator dashboard (single-file page, no external assets)."""
+    return FileResponse(Path(__file__).resolve().parent / "templates" / "dashboard.html")
 
 
 @app.get("/api/v1/leaderboard")

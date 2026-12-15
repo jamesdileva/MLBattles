@@ -220,6 +220,26 @@ def list_fighters(owner_id=None):
     return [_row_to_stats(r) for r in rows]
 
 
+def update_fighter_weights(fighter_id, weights):
+    """Replace a fighter's style weights (validated + normalized). Returns profile or None."""
+    validated = _validated_weights(weights)
+    init_db()
+    conn = get_db_connection()
+    try:
+        cur = conn.execute(
+            """
+            UPDATE fighters SET weight_aggression = ?, weight_evasion = ?, weight_defense = ?
+            WHERE fighter_id = ?
+            """,
+            (validated["aggression"], validated["evasion"], validated["defense"], str(fighter_id)),
+        )
+        conn.commit()
+        changed = cur.rowcount
+    finally:
+        conn.close()
+    return get_fighter_profile(fighter_id) if changed else None
+
+
 def set_fighter_status(fighter_id, status):
     """Set a fighter's status (IDLE/QUEUED/TRAINING). Returns updated profile or None."""
     status = (status or "").upper()

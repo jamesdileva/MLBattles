@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLBattles Fighter Creator</title>
+<style>
+  :root { color-scheme: dark; --bg:#12101e; --panel:#1d1a30; --line:#3a3560; --text:#e8e6f5; --dim:#9a95b8; --accent:#2de2c5; --accent2:#ff2e88; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Consolas, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 18px 24px; border-bottom: 2px solid var(--line); display:flex; gap:16px; align-items:end; flex-wrap:wrap; }
+  h1 { margin:0; font-size: 24px; letter-spacing: 1px; }
+  h1 .pink { color: var(--accent2); } h1 .teal { color: var(--accent); }
+  .sub { color: var(--dim); font-size: 13px; }
+  main { display:grid; grid-template-columns: 380px 1fr 300px; gap:16px; padding:16px; align-items:start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  h2 { margin:0 0 12px; font-size:16px; color: var(--accent); }
+  label { display:block; font-size:12px; color: var(--dim); margin:10px 0 4px; }
+  input[type="text"], select { width:100%; padding:8px; background:#141226; color:var(--text); border:1px solid var(--line); border-radius:6px; }
+  input[type="range"] { width:100%; accent-color: var(--accent2); }
+  .slider-row { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); }
+  .slider-row b { color: var(--text); }
+  button { background: var(--accent2); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:14px; cursor:pointer; margin-top:14px; }
+  button.secondary { background: #2c2750; }
+  button:hover { filter: brightness(1.15); }
+  .msg { min-height: 18px; font-size:13px; margin-top:10px; }
+  .msg.err { color:#ff7a7a; } .msg.ok { color: var(--accent); }
+  .card { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; cursor:pointer; background:#17142a; }
+  .card:hover, .card.selected { border-color: var(--accent); }
+  .card .name { font-weight:bold; }
+  .card .meta { font-size:12px; color: var(--dim); }
+  .wbar { display:flex; height:8px; border-radius:4px; overflow:hidden; margin-top:6px; background:#0d0b18; }
+  .wbar .a { background:#ff2e88; } .wbar .e { background:#2de2c5; } .wbar .d { background:#8f7bff; }
+  .stats-grid { display:grid; grid-template-columns: 1fr 1fr; gap:4px 16px; font-size:14px; }
+  .stats-grid span { color: var(--dim); }
+  ol.board { margin:0; padding-left:20px; font-size:14px; }
+  ol.board li { margin:6px 0; }
+  .owner-row { display:flex; gap:10px; align-items:end; }
+  .owner-row input { width: 260px; }
+  .hint { font-size:12px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MLBATTLES <span class="pink">FIGHTER</span> <span class="teal">CREATOR</span></h1>
+    <div class="sub">Create a fighter, tune its style weights, train its brain. Solo first — streaming is optional.</div>
+  </div>
+  <div class="owner-row">
+    <div>
+      <label for="owner">Owner ID (Twitch ID or any local id)</label>
+      <input type="text" id="owner" placeholder="e.g. alice or 1504249464">
+    </div>
+    <button id="refreshBtn" class="secondary" type="button">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>Create fighter</h2>
+    <form id="createForm">
+      <label for="createName">Fighter name</label>
+      <input type="text" id="createName" required maxlength="32" placeholder="Viper">
+      <label for="chassis">Chassis</label>
+      <select id="chassis">
+        <option>STRIKER</option><option>JUGGERNAUT</option><option>SKIRMISHER</option>
+      </select>
+      <label for="gem">Gem motif</label>
+      <select id="gem">
+        <option>NEBULA_QUARTZ</option><option>OBSIDIAN</option><option>EMBER</option>
+        <option>FROST</option><option>JADE</option>
+      </select>
+
+      <label>Style weights (auto-normalized)</label>
+      <div class="slider-row"><span>Aggression</span><b id="wAggPct">34%</b></div>
+      <input type="range" id="wAgg" min="0" max="100" value="34">
+      <div class="slider-row"><span>Evasion</span><b id="wEvaPct">33%</b></div>
+      <input type="range" id="wEva" min="0" max="100" value="33">
+      <div class="slider-row"><span>Defense</span><b id="wDefPct">33%</b></div>
+      <input type="range" id="wDef" min="0" max="100" value="33">
+      <div class="wbar"><div class="a" id="barA"></div><div class="e" id="barE"></div><div class="d" id="barD"></div></div>
+
+      <button type="submit">Create fighter</button>
+      <div class="msg" id="createMsg"></div>
+      <p class="hint">Weights shape training rewards: aggression pays for damage + closing in, evasion punishes damage taken + crowding, defense refunds blocked hits.</p>
+    </form>
+  </section>
+
+  <section>
+    <h2>My fighters</h2>
+    <div id="fighterList"><p class="hint">Enter an Owner ID above, then Refresh.</p></div>
+
+    <div id="detail" hidden>
+      <h2 id="detailName">Fighter</h2>
+      <div class="stats-grid" id="detailStats"></div>
+
+      <label>Style weights</label>
+      <div class="slider-row"><span>Aggression</span><b id="eAggPct"></b></div>
+      <input type="range" id="eAgg" min="0" max="100">
+      <div class="slider-row"><span>Evasion</span><b id="eEvaPct"></b></div>
+      <input type="range" id="eEva" min="0" max="100">
+      <div class="slider-row"><span>Defense</span><b id="eDefPct"></b></div>
+      <input type="range" id="eDef" min="0" max="100">
+      <div class="wbar"><div class="a" id="barEA"></div><div class="e" id="barEE"></div><div class="d" id="barED"></div></div>
+      <button id="saveWeightsBtn" class="secondary" type="button">Save weights</button>
+
+      <label for="trainSteps">Training steps</label>
+      <select id="trainSteps">
+        <option value="20000">20k (quick)</option>
+        <option value="50000" selected>50k (standard)</option>
+        <option value="150000">150k (deep)</option>
+      </select>
+      <button id="trainBtn" type="button">Train brain (PPO)</button>
+      <div class="msg" id="trainMsg"></div>
+      <p class="hint">Training runs in the background on this machine and saves the model back to the fighter profile. Polling updates the status here.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Leaderboard (ELO)</h2>
+    <ol class="board" id="board"></ol>
+    <p class="hint">Same board as <code>python scripts/fighters.py leaderboard</code> and chat <code>!leaderboard</code>.</p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let selectedId = null, pollTimer = null;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+  return data;
+}
+function ownerId() { return $("owner").value.trim(); }
+function setMsg(id, text, ok) { const el = $(id); el.textContent = text; el.className = "msg " + (ok ? "ok" : "err"); }
+
+function normalized(a, e, d) {
+  const sum = (a + e + d) || 1;
+  return { aggression: a / sum, evasion: e / sum, defense: d / sum };
+}
+function paintSliders(prefix, barPrefix) {
+  const a = +$(prefix + "Agg").value, e = +$(prefix + "Eva").value, d = +$(prefix + "Def").value;
+  const n = normalized(a, e, d);
+  $(prefix + "AggPct").textContent = Math.round(n.aggression * 100) + "%";
+  $(prefix + "EvaPct").textContent = Math.round(n.evasion * 100) + "%";
+  $(prefix + "DefPct").textContent = Math.round(n.defense * 100) + "%";
+  $(barPrefix + "A").style.width = (n.aggression * 100) + "%";
+  $(barPrefix + "E").style.width = (n.evasion * 100) + "%";
+  $(barPrefix + "D").style.width = (n.defense * 100) + "%";
+  return n;
+}
+function sliderWeights(prefix) {
+  return {
+    aggression: +$(prefix + "Agg").value / 100,
+    evasion: +$(prefix + "Eva").value / 100,
+    defense: +$(prefix + "Def").value / 100,
+  };
+}
+["w", "e"].forEach((p) => ["Agg", "Eva", "Def"].forEach((s) =>
+  document.getElementById(p + s).addEventListener("input", () => (p === "w" ? paintSliders("w", "bar") : paintSliders("e", "barE")))));
+
+$("owner").addEventListener("change", () => {
+  localStorage.setItem("mlb_owner", ownerId());
+  refreshAll();
+});
+$("owner").value = localStorage.getItem("mlb_owner") || "";
+$("refreshBtn").addEventListener("click", refreshAll);
+
+$("createForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (!ownerId()) return setMsg("createMsg", "Enter an Owner ID first (top right).", false);
+  try {
+    const created = await api("/api/v1/fighters/create", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        owner_id: ownerId(), fighter_name: $("createName").value.trim(),
+        chassis_type: $("chassis").value, gem_motif: $("gem").value,
+        weights: sliderWeights("w"),
+      }),
+    });
+    setMsg("createMsg", "Created " + created.fighter_name + " (" + created.chassis_type + ")!", true);
+    await refreshAll();
+    selectFighter(created.fighter_id);
+  } catch (err) { setMsg("createMsg", err.message, false); }
+});
+
+async function refreshAll() {
+  await Promise.allSettled([refreshList(), refreshBoard()]);
+}
+async function refreshList() {
+  const list = $("fighterList");
+  if (!ownerId()) { list.innerHTML = '<p class="hint">Enter an Owner ID above, then Refresh.</p>'; return; }
+  try {
+    const data = await api("/api/v1/fighters?owner_id=" + encodeURIComponent(ownerId()));
+    if (!data.fighters.length) { list.innerHTML = '<p class="hint">No fighters yet — create your first one.</p>'; return; }
+    list.innerHTML = "";
+    for (const f of data.fighters) {
+      const card = document.createElement("div");
+      card.className = "card" + (f.fighter_id === selectedId ? " selected" : "");
+      const w = f.style_weights;
+      card.innerHTML = "<div class='name'></div><div class='meta'></div><div class='wbar'><div class='a'></div><div class='e'></div><div class='d'></div></div>";
+      card.querySelector(".name").textContent = f.fighter_name;
+      card.querySelector(".meta").textContent =
+        `${f.chassis_type} · ELO ${f.tier_rating} · HP ${f.hp} ATK ${f.attack_power} DEF ${f.defense}` +
+        ` · A${Math.round(w.aggression*100)} E${Math.round(w.evasion*100)} D${Math.round(w.defense*100)} · ${f.brain}`;
+      card.querySelector(".a").style.width = (w.aggression * 100) + "%";
+      card.querySelector(".e").style.width = (w.evasion * 100) + "%";
+      card.querySelector(".d").style.width = (w.defense * 100) + "%";
+      card.addEventListener("click", () => selectFighter(f.fighter_id));
+      list.appendChild(card);
+    }
+  } catch (err) { list.innerHTML = '<p class="hint">Could not load fighters: ' + err.message + "</p>"; }
+}
+async function refreshBoard() {
+  try {
+    const data = await api("/api/v1/leaderboard?limit=5");
+    $("board").innerHTML = data.leaders.map((f) => "<li></li>").join("");
+    [...$("board").children].forEach((li, i) => {
+      li.textContent = `${data.leaders[i].fighter_name} — ELO ${data.leaders[i].tier_rating}`;
+    });
+  } catch (err) { $("board").innerHTML = "<li>unavailable</li>"; }
+}
+
+async function selectFighter(id) {
+  selectedId = id;
+  try {
+    const f = await api("/api/v1/fighters/" + encodeURIComponent(id));
+    $("detail").hidden = false;
+    $("detailName").textContent = f.fighter_name;
+    const rows = [
+      ["Chassis", f.chassis_type], ["Gem", f.gem_motif || "—"],
+      ["HP / ATK / DEF / SPD", `${f.hp} / ${f.attack_power} / ${f.defense} / ${f.speed}`],
+      ["ELO", f.tier_rating], ["Record", `W${f.total_wins} L${f.total_losses}`],
+      ["Matches", `${f.matches_played} (drawn ${f.matches_drawn})`],
+      ["Brain", f.brain + (f.brain_model ? " · " + f.brain_model : "")], ["Status", f.status],
+    ];
+    $("detailStats").innerHTML = rows.map(([k, v]) => `<span>${k}</span><b></b>`).join("");
+    [...$("detailStats").querySelectorAll("b")].forEach((el, i) => { el.textContent = rows[i][1]; });
+    $("eAgg").value = Math.round(f.style_weights.aggression * 100);
+    $("eEva").value = Math.round(f.style_weights.evasion * 100);
+    $("eDef").value = Math.round(f.style_weights.defense * 100);
+    paintSliders("e", "barE");
+    setMsg("trainMsg", "", true);
+    refreshList();
+  } catch (err) { setMsg("trainMsg", err.message, false); }
+}
+
+$("saveWeightsBtn").addEventListener("click", async () => {
+  if (!selectedId) return;
+  try {
+    await api("/api/v1/fighters/" + encodeURIComponent(selectedId) + "/weights", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ weights: sliderWeights("e") }),
+    });
+    setMsg("trainMsg", "Weights saved.", true);
+    refreshList();
+  } catch (err) { setMsg("trainMsg", err.message, false); }
+});
+
+$("trainBtn").addEventListener("click", async () => {
+  if (!selectedId) return;
+  clearInterval(pollTimer);
+  try {
+    const job = await api("/api/v1/fighters/" + encodeURIComponent(selectedId) + "/train", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timesteps: +$("trainSteps").value }),
+    });
+    setMsg("trainMsg", `Training queued (${job.timesteps} steps → ${job.out})...`, true);
+    pollTimer = setInterval(async () => {
+      try {
+        const j = await api("/api/v1/training/" + encodeURIComponent(job.job_id));
+        if (j.status === "completed") {
+          clearInterval(pollTimer);
+          setMsg("trainMsg", "Training complete! Model saved to profile.", true);
+          selectFighter(selectedId); refreshList();
+        } else if (j.status === "failed") {
+          clearInterval(pollTimer);
+          setMsg("trainMsg", "Training failed: " + (j.error || "unknown error"), false);
+        } else {
+          setMsg("trainMsg", "Training " + j.status + "...", true);
+        }
+      } catch (err) { clearInterval(pollTimer); setMsg("trainMsg", err.message, false); }
+    }, 2000);
+  } catch (err) { setMsg("trainMsg", err.message, false); }
+});
+
+paintSliders("w", "bar");
+refreshAll();
+</script>
+</body>
+</html>
