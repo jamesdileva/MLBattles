@@ -1,7 +1,7 @@
 from twitchio.ext import commands
 from twitchio import eventsub  # <-- New required module for v3.x chat tracking
 import sqlite3
-from factory import spawn_fighter_profile, list_fighters, get_fighter_profile
+from factory import CHASSIS, spawn_fighter_profile, list_fighters, get_fighter_profile
 import progression
 from database import get_db_connection, init_db
 from queue_manager import arena_queue
@@ -82,6 +82,41 @@ class MidnightBot(commands.Bot):
 # ==========================================
 # 2. THE CHAT COMMAND ARCHITECTURE
 # ==========================================
+
+def parse_create_args(message_text):
+    """'!create Viper JUGGERNAUT' -> ('Viper', 'JUGGERNAUT'); chassis token optional/last."""
+    tokens = message_text.split()[1:]
+    if tokens and tokens[-1].upper() in CHASSIS:
+        return " ".join(tokens[:-1]), tokens[-1].upper()
+    return " ".join(tokens), "STRIKER"
+
+
+def best_fighter_for_owner(owner_id):
+    fighters = list_fighters(str(owner_id))
+    return max(fighters, key=lambda f: f["tier_rating"]) if fighters else None
+
+
+def find_fighter_by_name_or_id(query):
+    """Exact fighter_id match, else case-insensitive fighter_name match (first hit)."""
+    query = (query or "").strip()
+    if not query:
+        return None
+    by_id = get_fighter_profile(query)
+    if by_id:
+        return by_id
+    for fighter in list_fighters():
+        if fighter["fighter_name"].lower() == query.lower():
+            return fighter
+    return None
+
+
+def format_leaderboard(entries):
+    lines = []
+    for i, f in enumerate(entries, 1):
+        lines.append(f"{i}. {f['fighter_name']} - ELO {f['tier_rating']} (W{f['total_wins']}/L{f['total_losses']})")
+    return "\n".join(lines)
+
+
 class SyndicateCommands(commands.Component):
     def __init__(self, bot: MidnightBot) -> None:
         self.bot = bot
@@ -91,17 +126,10 @@ class SyndicateCommands(commands.Component):
         """Command: !register - Create a profile (500 starting points). Idempotent."""
         twitch_id = str(ctx.chatter.id)
         username = ctx.chatter.name
-        conn = get_db_connection()
-        try:
-            cur = conn.cursor()
-            cur.execute("INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)", (twitch_id, username))
-            conn.commit()
-            if cur.rowcount:
-                await ctx.reply(f"✅ @{username} registered! You start with 500 points. Type !join to enter the queue.")
-            else:
-                await ctx.reply(f"👋 @{username}, you're already registered. Type !balance to check your points.")
-        finally:
-            conn.close()
+        if progression.register_user(twitch_id, username):
+            await ctx.reply(f"✅ @{username} registered! You start with 500 points. Type !join to enter the queue.")
+        else:
+            await ctx.reply(f"👋 @{username}, you're already registered. Type !balance to check your points.")
 
     @commands.command(name='balance')
     async def balance_command(self, ctx: commands.Context):
@@ -212,27 +240,111 @@ class SyndicateCommands(commands.Component):
 
     @commands.command(name='spawn')
     async def spawn_command(self, ctx: commands.Context):
-        """Command: !spawn - Checks database and generates the fighter configuration live."""
+        """Command: !spawn - Show your queued fighter (best persisted profile, else an ephemeral preview)."""
         twitch_id = str(ctx.chatter.id)
         username = ctx.chatter.name
 
-        # Call our factory function to build the profile dictionary
-        fighter_stats = spawn_fighter_profile(twitch_id)
+        persisted = best_fighter_for_owner(twitch_id)
+        if persisted is not None:
+            await ctx.reply(
+                f"🤖 Fighter Ready: {persisted['fighter_name']} | {persisted['chassis_type']} | "
+                f"HP: {persisted['hp']} ATK: {persisted['attack_power']} DEF: {persisted['defense']} | "
+                f"ELO: {persisted['tier_rating']} | Brain: {persisted['brain']} - type !join to queue!"
+            )
+            print(f"ENGINE DISPATCH: {username} queued persisted fighter {persisted['fighter_name']} [{persisted['fighter_id']}]")
+            return
 
+        fighter_stats = spawn_fighter_profile(twitch_id)
         if not fighter_stats:
             await ctx.reply("⚠️ You don't have a profile yet! Type !register to join.")
             return
-
-        # Announce the successful deployment to chat
-        tier_marker = "🌟" if "VIP" in fighter_stats["fighter_name"] else "🤖"
         await ctx.reply(
-            f"{tier_marker} Fighter Compiled: {fighter_stats['fighter_name']} | "
-            f"HP: {fighter_stats['hp']} | Style: {fighter_stats['color_palette']}"
+            f"🤖 Fighter Compiled (preview): {fighter_stats['fighter_name']} | "
+            f"HP: {fighter_stats['hp']} | Style: {fighter_stats['color_palette']} - "
+            f"type !create <name> to save a persistent fighter!"
         )
-        
-        print(f"ENGINE DISPATCH: Loaded combat parameters for {username}: {fighter_stats}")
-        # NOTE: This fighter_stats dictionary is exactly what we will hand off to Pygame!
-    
+
+    @commands.command(name='create')
+    async def create_command(self, ctx: commands.Context):
+        """Command: !create <name> [STRIKER|JUGGERNAUT|SKIRMISHER] - persist a fighter profile."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        if progression.get_balance(twitch_id) is None:
+            await ctx.reply("⚠️ Type !register first, then !create <name>.")
+            return
+        name, chassis = parse_create_args(ctx.message.text)
+        if not name:
+            await ctx.reply("⚠️ Usage: !create <name> [STRIKER|JUGGERNAUT|SKIRMISHER]")
+            return
+        try:
+            from factory import create_fighter
+
+            stats = create_fighter(twitch_id, name, chassis_type=chassis)
+        except ValueError as exc:
+            await ctx.reply(f"❌ {exc}")
+            return
+        await ctx.reply(
+            f"✅ @{username} created {stats['fighter_name']} ({stats['chassis_type']})! "
+            f"HP {stats['hp']} ATK {stats['attack_power']} DEF {stats['defense']} - type !join to queue!"
+        )
+
+    async def _my_fighters(self, ctx: commands.Context):
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        fighters = list_fighters(twitch_id)
+        if not fighters:
+            await ctx.reply(f"@{username} has no persisted fighters yet - type !create <name> to make one!")
+            return
+        lines = [f"{f['fighter_name']} ({f['chassis_type']}, ELO {f['tier_rating']}, W{f['total_wins']}/L{f['total_losses']}, {f['brain']})"
+                 for f in fighters[:5]]
+        extra = f" (+{len(fighters) - 5} more)" if len(fighters) > 5 else ""
+        await ctx.reply(f"🤖 @{username}'s fighters: " + " | ".join(lines) + extra)
+
+    @commands.command(name='myfighters')
+    async def myfighters_command(self, ctx: commands.Context):
+        """Command: !myfighters - List your persisted fighters."""
+        await self._my_fighters(ctx)
+
+    @commands.command(name='fighters')
+    async def fighters_command(self, ctx: commands.Context):
+        """Command: !fighters - Alias for !myfighters."""
+        await self._my_fighters(ctx)
+
+    @commands.command(name='stats')
+    async def stats_command(self, ctx: commands.Context):
+        """Command: !stats <fighter name|id> - Show a fighter's record and rating."""
+        tokens = ctx.message.text.split()
+        query = " ".join(tokens[1:])
+        if not query:
+            await ctx.reply("⚠️ Usage: !stats <fighter name>")
+            return
+        profile = find_fighter_by_name_or_id(query)
+        if profile is None:
+            await ctx.reply(f"⚠️ No fighter found matching '{query}'.")
+            return
+        stats = progression.fighter_stats(profile["fighter_id"])
+        await ctx.reply(
+            f"📊 {stats['fighter_name']} ({stats['chassis_type']}): ELO {stats['tier_rating']} | "
+            f"W{stats['total_wins']}/L{stats['total_losses']} | Matches {stats['matches_played']} (drawn {stats['matches_drawn']}) | Brain: {stats['brain']}"
+        )
+
+    @commands.command(name='leaderboard')
+    async def leaderboard_command(self, ctx: commands.Context):
+        """Command: !leaderboard [n] - Top fighters by ELO (default 5, max 10)."""
+        tokens = ctx.message.text.split()
+        limit = 5
+        if len(tokens) > 1:
+            try:
+                limit = max(1, min(10, int(tokens[1])))
+            except ValueError:
+                await ctx.reply("⚠️ Usage: !leaderboard [1-10]")
+                return
+        board = progression.leaderboard(limit)
+        if not board:
+            await ctx.reply("🏆 No fighters yet - be the first: !create <name> then !join!")
+            return
+        await ctx.reply("🏆 Leaderboard:\n" + format_leaderboard(board))
+
     @commands.command(name='join')
     async def join_command(self, ctx: commands.Context):
         """Command: !join - Enters the user into the live arena matchmaking queue."""
