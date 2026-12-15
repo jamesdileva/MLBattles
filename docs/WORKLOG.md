@@ -88,3 +88,19 @@ Entry template:
   - Sprint 3: fold `simulate_match.py` onto `match_runner` with explicit states (the betting window is currently hand-rolled frames in the loop); crash-safety around settlement.
   - Chat `!leaderboard`/`!stats` and fighter creation stay Sprint 5 (CLI-first per roadmap); `!bet` name/odds display uses fighter names from profiles.
   - Donation webhook still trusts the payload (no provider signature check) — harden in Sprint 5 before real money.
+
+## 2026-12-15 — Sprint 3: MatchRunner productization (main, commits 951e00d, 1b96a87 + this commit)
+- **Goal:** Roadmap Sprint 3 — one state-machine runner behind both headless battles and the live window, with callbacks, speedup, and crash recovery.
+- **Why / decisions:**
+  - `MatchRunner` owns simulation only (fighters/brains/frames/result); adapters own queue supply, rendering, and settlement. Settlement stays in the live-loop adapter via `on_match_end(result, match_id)` (runner reports a winner *index*; the adapter maps it to a fighter id and calls `resolve_scheduled_match`). This keeps the runner testable with zero DB/window and lets `run_match()` become a thin driver instead of a second hand-copied loop — the Sprint 1 duplication between `simulate_match` and `run_match` step logic is gone (brain helpers moved into `match_runner`, re-exported from `simulate_match` for compatibility).
+  - Crash safety is inside `step()`: any exception logs a WARNING, drops the match to STANDBY, emits an error event, and the live adapter cancels the orphaned scheduled DB match (`progression.cancel_match`). Observer callbacks (`on_event`) are themselves guarded — a faulty listener can't kill the sim.
+  - Demo mode (`--demo`, off by default): heuristic filler matches while the queue is empty, aborted instantly when a real pair queues (`peek_best_pair_ids`), so it can never delay or consume real players.
+  - `tick(n)`/`--speedup` advances N sim frames per render; the same runner without rendering is the headless batch path.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 20 passed, incl. new: full BETTING→LIVE→KO→RESULT walk with betting-close + match-end settlement callback writing real Sprint 2 records (no UI), exploding-brain crash recovery back to a working LIVE match, and queue `peek_next_match` non-consumption.
+  - Headless live-loop smoke (dummy SDL, temp script): `run_production_arena_loop(demo_mode=True, speedup=4)` launched demo matches, fought at 4×, relaunched after KO, and exited cleanly on an injected QUIT event.
+  - Existing Sprint 1/2 behaviours unchanged (17 prior tests still green; `run_match` signature/results preserved).
+- **Follow-ups / risks:**
+  - Sprint 4: visuals/HUD on top of runner states (KO/RESULT banners already render-ready via `runner.result`).
+  - The live loop still polls the queue every frame and settlement runs on the pygame thread; acceptable at current scale (DB txns are short), revisit if chat volume grows.
+  - `bot.py` still launches the loop with defaults (no demo/speedup flags) — fine for streaming; CLI flags are for local/promoter use.

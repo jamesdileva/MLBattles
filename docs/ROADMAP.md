@@ -107,10 +107,10 @@ Goal: *results stick, rankings mean something, points are auditable — then cha
 
 Goal: *the arena loop is a reliable service any adapter can drive: CLI, bot, or tests.*
 
-- [ ] Extract loop from `simulate_match.py` into a `MatchRunner` with explicit states `STANDBY → VS_SPLASH → LIVE → KO → RESULT`, emitting events/callbacks (`on_match_start`, `on_match_end(result)`) instead of printing.
-- [ ] Queue integration: runner pulls next pair from `ArenaQueueManager`, handles <2 players (standby/demo mode vs heuristic filler — promoter choice, config-flagged), and never blocks the chat thread (keep Pygame off the asyncio loop; the current daemon-thread approach in `bot.py` is acceptable short-term, document it).
-- [ ] Speed controls: `--speedup N` (run N sim frames per render frame) for fast-forward testing/training demos; this is also the headless-batch mode used by evaluation.
-- [ ] Crash-safety: exception in a match → log, reset to standby, continue queue (no silent thread death).
+- [x] Extract loop from `simulate_match.py` into a `MatchRunner` (`match_runner.py`) with explicit states `STANDBY → BETTING (VS splash) → LIVE → KO → RESULT`, emitting events/callbacks (`on_event`, `on_betting_close`, `on_match_end(result, match_id)`, `on_error`) instead of printing. `run_match()` is now a thin headless driver over the same runner.
+- [x] Queue integration: the live loop pulls the next pair from `ArenaQueueManager` into the runner; <2 players → standby, or demo filler matches (`--demo`, config-flagged, aborted the moment a real pair queues). Pygame stays off the asyncio loop on its daemon thread (documented on `run_production_arena_loop`).
+- [x] Speed controls: `--speedup N` / `runner.tick(N)` (N sim frames per rendered frame) for fast-forward testing/training demos; headless batch evaluation uses the same runner without rendering.
+- [x] Crash-safety: any exception during a step is caught by the runner → warning logged, match dropped to STANDBY, scheduled DB match cancelled via `progression.cancel_match`, queue continues (tested with an exploding brain stub).
 
 **Exit criteria:** kill/restart the runner mid-match; queue recovers and next match starts without manual intervention. Match-end callback writes the Sprint 2 records in a test without any UI.
 

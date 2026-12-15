@@ -19,7 +19,7 @@ import factory
 import progression
 import pytest
 from arena_env import SyndicateArenaEnv
-from match_runner import run_match
+from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
 from queue_manager import ArenaQueueManager
 from simulate_match import brain_for_profile, brain_from_spec, choose_action
 
@@ -326,3 +326,86 @@ def test_queue_pairs_closest_elo(tmp_path, monkeypatch):
     p1, p2 = queue.get_next_match()
     assert {p1["fighter_id"], p2["fighter_id"]} == {fighters["e1200"]["fighter_id"], fighters["e1210"]["fighter_id"]}
     assert list(queue.lobby) == ["e1000", "e2000"]  # everyone else keeps waiting, FIFO intact
+
+
+def test_runner_state_flow_with_settlement_callback(tmp_path, monkeypatch):
+    a, b = _setup_betting(tmp_path, monkeypatch)
+    match_id = progression.create_scheduled_match(a["fighter_id"], b["fighter_id"])
+    progression.place_wager("bettor", match_id, a["fighter_id"], 100)
+
+    seen_states, betting_closed, ended = [], [], []
+
+    def _settle(result, mid):
+        ended.append(result)
+        winner = {0: a["fighter_id"], 1: b["fighter_id"]}.get(result.winner_index)
+        progression.resolve_scheduled_match(
+            mid, winner_id=winner, damage_a=result.damage_by_p1,
+            damage_b=result.damage_by_p2, frames=result.frames,
+        )
+
+    runner = MatchRunner(
+        RunnerConfig(max_frames=2000, betting_frames=3, ko_frames=2, result_frames=2),
+        on_event=lambda e: seen_states.append(e.state),
+        on_betting_close=lambda mid: (betting_closed.append(mid), progression.start_match(mid)),
+        on_match_end=_settle,
+    )
+    runner.load_match(a, b, match_id=match_id)
+    assert runner.state == MatchState.BETTING
+
+    steps = 0
+    while runner.state != MatchState.STANDBY and steps < 5000:
+        runner.step()
+        steps += 1
+    assert runner.state == MatchState.STANDBY
+
+    order = [seen_states.index(s) for s in (MatchState.BETTING, MatchState.LIVE, MatchState.KO, MatchState.RESULT)]
+    assert order == sorted(order)  # states visited in order
+
+    assert betting_closed == [match_id]
+    assert len(ended) == 1 and runner.result is ended[0]
+    settled = progression.get_match(match_id)
+    assert settled["match_status"] == "COMPLETED"
+    expected_balance = {0: 590, 1: 400, None: 500}[ended[0].winner_index]
+    assert progression.get_balance("bettor") == expected_balance
+
+
+def test_runner_crash_recovers_to_standby(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "crash.db"))
+    errors = []
+
+    class BoomModel:
+        def predict(self, obs, deterministic=True):
+            raise RuntimeError("boom")
+
+    runner = MatchRunner(
+        RunnerConfig(betting_frames=0, ko_frames=0, result_frames=0),
+        on_error=lambda exc, event: errors.append(exc),
+    )
+    runner.load_match(factory.baseline_stats("Boom"), factory.baseline_stats("Calm"),
+                      brain1={"kind": "ppo", "model": BoomModel()})
+    runner.step()
+    assert runner.state == MatchState.STANDBY
+    assert runner.p1 is None
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+
+    # The runner (and therefore the queue) keeps working after a crash.
+    runner.load_match(factory.baseline_stats("Calm"), factory.baseline_stats("Boom"))
+    for _ in range(10):
+        runner.step()
+    assert runner.state == MatchState.LIVE
+
+
+def test_queue_peek_next_match_does_not_pop(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "peek.db"))
+    first = factory.create_fighter("q1", "One")
+    second = factory.create_fighter("q2", "Two")
+    queue = ArenaQueueManager()
+    queue.add_to_queue("q1")
+    queue.add_to_queue("q2")
+
+    peeked = queue.peek_next_match()
+    assert {peeked[0]["fighter_id"], peeked[1]["fighter_id"]} == {first["fighter_id"], second["fighter_id"]}
+    assert list(queue.lobby) == ["q1", "q2"]  # peek must not consume the pair
+
+    queue.get_next_match()
+    assert list(queue.lobby) == []
