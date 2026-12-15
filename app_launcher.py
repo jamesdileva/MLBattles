@@ -48,9 +48,8 @@ def _dashboard():
 
 
 def _demo():
+    print("Arena demo starting (close the window to return to the menu)...", flush=True)
     from simulate_match import run_production_arena_loop
-
-    print("Arena demo starting (close the window to return to the menu)...")
     try:
         run_production_arena_loop(demo_mode=True)
     except SystemExit:
@@ -91,16 +90,21 @@ def main():
             choice = input("Choose [1-4]: ").strip()
         except (EOFError, KeyboardInterrupt):
             return 0
-        if choice == "1":
-            _dashboard()
-        elif choice == "2":
-            _demo()
-        elif choice == "3":
-            _bot()
-        elif choice == "4":
-            return 0
-        else:
-            print("Please choose 1-4.")
+        try:
+            if choice == "1":
+                _dashboard()
+            elif choice == "2":
+                _demo()
+            elif choice == "3":
+                _bot()
+            elif choice == "4":
+                return 0
+            else:
+                print("Please choose 1-4.")
+        except KeyboardInterrupt:
+            print("\nInterrupted - returning to menu.")
+        except Exception as exc:  # a failed mode must not kill the app
+            print(f"ERROR: {exc!r} - returning to menu.")
 
 
 if __name__ == "__main__":
