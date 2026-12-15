@@ -54,3 +54,20 @@ Entry template:
   - Sprint 1: persisted fighter profiles + style weights actually shaping rewards (today's factory stats still derive from points/premium; `brain` defaults heuristic).
   - Model strength: 50k-step PPO still loses to the heuristic gatekeeper; needs longer training, reward tuning, and/or self-play (Sprint 1+).
   - Arena loop still has no result persistence/timeout (Sprint 1/3), and `simulate_match.py` remains a prototype loop, not a `MatchRunner` service.
+
+## 2026-12-15 — Sprint 1: solo core loop (main, commits ab4817b, b6330c1 + this commit)
+- **Goal:** Roadmap Sprint 1 — persisted fighters, weights-shaped training, headless structured battles, local CLI play; exit = 2 opposite fighters trained briefly, 10 headless matches, results table.
+- **Why / decisions:**
+  - Fighter identity moved to a `fighters` DB row (chassis/weights/brain/record); points/premium remain stat *modifiers* in `factory._build_stats`. Chassis presets STRIKER/JUGGERNAUT/SKIRMISHER. Local owners need no Twitch registration (missing user row auto-created at 500 pts).
+  - Reward shaping coefficients chosen so balanced thirds reproduce the Sprint 0 1.0×/0.8× dealt/taken rates; aggression also pays for closing distance, evasion penalizes crowding, defense refunds blocked damage. Heuristic brains tilt by the same weights (block/retreat/jump odds), so untrained profiles already behave differently.
+  - **Experiment-driven fixes (live deadlock found):** first PPO-vs-PPO battles were 10/10 zero-damage timeouts. Trace showed deterministic policies collapsing to constant actions at spawn (`attack`/`block` forever; earlier `dash` forever): the always-approaching gatekeeper had taught camping, and greedy argmax removes the exploration that produced movement in training. Fixes, in order: (1) randomized seeded spawns + mixed training opponents (60% heuristic / 25% passive / 15% runner) so damage reward requires approach; (2) P2 observations mirrored into canonical P1 orientation with left/right actions swapped back (models only ever train as P1); (3) arena/battle PPO brains *sample* from the trained policy (the distribution training optimized) while `enjoy.py` evaluation stays deterministic. Rejected: relative-observation redesign for now (bigger break; revisit in Sprint 2/3 if strength stalls).
+  - `match_runner.run_match()` is the reusable headless core (structured `MatchResult`); the streamed loop in `simulate_match.py` only gained the same 2000-frame timeout/draw — folding it onto the runner is Sprint 3.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 12 passed (profile CRUD/validation, reward-shaping ordering + defense bonus, env config weights, passive opponent + seeded spawns, mirror obs/actions, structured result + timeout).
+  - Live experiment on the real local DB: created `Sprint1Aggro` (STRIKER, agg .70) and `Sprint1Evasive` (SKIRMISHER, eva .70) via `scripts/fighters.py`; trained each 50k steps with `train.py --fighter` (aggro tail `ep_rew_mean≈83.9`, evasive ≈−136 — evasive's taken-damage coefficient makes its reward scale non-comparable); models saved back to profiles (`brain=ppo`, `status=IDLE`).
+  - `python battle.py --p1 fighter:<aggro> --p2 fighter:<evasive> --matches 10 --seed 0` → real fights: **Aggro W1 D9, damage 520 vs Evasive D9 L1, damage 345** (most matches timeouts with clear HP/damage separation; sampled-action trace shows Aggro mostly attacking, Evasive blocking/jumping/dashing).
+  - `python bot.py` path unchanged (ephemeral `spawn_fighter_profile` still works; new profile fields default heuristic/balanced).
+- **Follow-ups / risks:**
+  - Sprint 2: `matches`/`wagers`/`ledger` tables, ELO + W/L write-through on match end (battle CLI already records W/L), wager-on-match replacing coin-flip `!gamble`.
+  - Model strength still low (timeout-heavy, evasive profile underperforms); longer training, self-play, and possibly relative observations are the levers — track in Sprint 2/3.
+  - `simulate_match.py` live loop duplicates `run_match` step logic (prototype); Sprint 3 replaces it with the runner.

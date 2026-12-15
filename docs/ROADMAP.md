@@ -83,11 +83,11 @@ This is plumbing, not features — do not add gameplay in this sprint.
 
 Goal: *a complete create→train→battle loop that a single player can run locally, end to end.*
 
-- [ ] `fighters` table (per blueprint: name, chassis, style weights aggression/evasion/defense, model path, W/L, ELO, status) + `factory.create_fighter()` / `get_fighter_profile(id)` replacing points-derived-only stats (points become a *modifier*, not the identity).
-- [ ] Style weights actually affect training: `arena_env` accepts a fighter config and shapes rewards from its weights (e.g. aggression ↑ rewards damage dealt & proximity, evasion ↑ rewards damage avoided & distance-keeping). Two weights profiles must produce measurably different win rates/behaviour.
-- [ ] Battle entrypoint independent of Twitch/queue: e.g. `battle --p1 heuristic --p2 ppo:models/x.zip [--headless] [--max-frames N]`, returning a structured result (`winner_id, duration_s, damage_dealt/taken, frames`)instead of printing and discarding it.
-- [ ] Match timeout + draw handling in the live loop (mirror the Gym env's 2000-frame truncation).
-- [ ] Local CLI players: create/list fighters from the terminal without any DB user/Twitch ID (local owner ids are fine).
+- [x] `fighters` table (per blueprint: name, chassis, style weights aggression/evasion/defense, model path, W/L, ELO, status) + `factory.create_fighter()` / `get_fighter_profile(id)` replacing points-derived-only stats (points become a *modifier*, not the identity). Chassis presets: STRIKER/JUGGERNAUT/SKIRMISHER.
+- [x] Style weights actually affect training *and* heuristic behaviour: `arena_env` accepts a fighter config (`p1_config=` / reset `options=`) and shapes rewards from its weights (aggression ↑ damage-dealt & closing-distance pay; evasion ↑ damage-taken cost & crowding penalty; defense refunds blocked hits). Balanced weights reproduce the original coefficients. Verified live: opposite-weight fighters trained 50k steps each produced different fighting styles/damage (see WORKLOG).
+- [x] Battle entrypoint independent of Twitch/queue: `battle.py --p1|--p2 heuristic|ppo:<path>|fighter:<id> --matches N --seed S`, headless via `match_runner.run_match()` returning a structured `MatchResult` (winner, frames, duration, damage by side, timeout, final HP) with an aggregate results table. P2 PPO brains get mirrored observations (canonical P1 orientation + left/right action swap) and sampled (stochastic) actions — greedy argmax deadlocks PPO-vs-PPO, see WORKLOG.
+- [x] Match timeout + draw handling in the live loop (2000-frame limit mirroring the Gym env, in both `match_runner` and `simulate_match.py`).
+- [x] Local CLI players: `scripts/fighters.py create/list/show` from the terminal without any DB user/Twitch ID (local owner ids are fine; missing owner rows are auto-created). `train.py --fighter <id>` trains with the profile's chassis/weights and writes the model back to the profile.
 
 **Exit criteria:** from a clean checkout, create 2 fighters with opposite weight profiles, train each briefly, run 10 headless matches, and show a results table with different outcomes. No Twitch/server/display required.
 
