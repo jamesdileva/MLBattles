@@ -61,6 +61,13 @@ class ArenaQueueManager:
         """Best pair's user ids without removing anyone (used to open betting)."""
         return self._best_pair_ids()
 
+    def peek_next_match(self):
+        """Best pair's resolved profiles without removing anyone (demo-abort checks)."""
+        pair = self._best_pair_ids()
+        if pair is None:
+            return None
+        return self._profile_for_user(pair[0]), self._profile_for_user(pair[1])
+
     def get_next_match(self):
         """
         Pulls the closest-ELO pair from the lobby and resolves their live
