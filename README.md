@@ -66,6 +66,7 @@ Twitch, no FastAPI, and no display at all.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — sprint plan, current-state audit, definition of done
 - [`docs/WORKLOG.md`](docs/WORKLOG.md) — per-sprint *why*/decisions (git log holds the *what*)
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — unattended/dedicated-rig runbook (services, webhook tunnel, backups)
+- [`docs/AUDIT.md`](docs/AUDIT.md) — post-Roadmap audit findings (prioritized; fixes land in polish)
 - [`AGENTS.md`](AGENTS.md) — contributor/agent rules: sprint workflow, testing, commit/push process
 - [`architecture.md`](architecture.md) — original blueprint (DB schema, API, training flow). Partially superseded by the roadmap where they conflict.
 
