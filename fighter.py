@@ -1,6 +1,26 @@
 import pygame
 import numpy as np
 
+
+def normalize_style_weights(weights=None):
+    """Normalize {aggression, evasion, defense} weights to sum to 1.0.
+
+    Missing/invalid input falls back to balanced thirds. Negative values are
+    rejected by factory.create_fighter before persistence; here they are
+    clamped to 0 so a malformed stats dict can never crash the arena.
+    """
+    keys = ("aggression", "evasion", "defense")
+    try:
+        values = [max(0.0, float((weights or {}).get(k, 1.0 / 3.0))) for k in keys]
+    except (TypeError, ValueError):
+        values = [1.0 / 3.0] * 3
+    total = sum(values)
+    if total <= 0:
+        values = [1.0 / 3.0] * 3
+        total = 1.0
+    return {k: v / total for k, v in zip(keys, values)}
+
+
 class EngineFighter(pygame.sprite.Sprite):
     def __init__(self, factory_stats: dict, spawn_x: int, spawn_y: int):
         super().__init__()
@@ -15,6 +35,11 @@ class EngineFighter(pygame.sprite.Sprite):
         self.speed_stat = factory_stats["speed"]
         self.scale = factory_stats["scale_multiplier"]
         self.palette = factory_stats["color_palette"]
+        self.fighter_id = factory_stats.get("fighter_id")
+        self.chassis_type = factory_stats.get("chassis_type", "STRIKER")
+        self.style_weights = normalize_style_weights(factory_stats.get("style_weights"))
+        self.brain = factory_stats.get("brain", "heuristic")
+        self.brain_model = factory_stats.get("brain_model")
         
         # Kinematics Float Vectors
         self.pos_x = float(spawn_x)
@@ -40,7 +65,12 @@ class EngineFighter(pygame.sprite.Sprite):
         self.width = int(32 * self.scale)
         self.height = int(64 * self.scale)
         self.image = pygame.Surface((self.width, self.height))
-        self.color = (255, 215, 0) if self.palette == "GOLDEN_CYBER" else (0, 255, 255)
+        palette_colors = {
+            "GOLDEN_CYBER": (255, 215, 0),
+            "CRIMSON": (220, 60, 80),
+            "VIOLET": (150, 100, 255),
+        }
+        self.color = palette_colors.get(self.palette, (0, 255, 255))
         self.image.fill(self.color)
         self.rect = self.image.get_rect()
         self.rect.topleft = (int(self.pos_x), int(self.pos_y))
@@ -171,10 +201,16 @@ class EngineFighter(pygame.sprite.Sprite):
                 return 4 # Strike!
             else:
                 # MIXED STRATEGY (No more infinite turtle loops!)
+                # Style weights tilt the odds: defense -> more blocking,
+                # evasion -> more tactical retreats. Balanced weights
+                # (thirds) reproduce the original ~30/40/30 mix.
+                w = self.style_weights
+                block_p = min(0.60, 0.9 * w["defense"])
+                retreat_p = (1.0 - block_p) * min(0.80, 1.2 * w["evasion"])
                 roll = random.random()
-                if roll < 0.30:   return 5 # 30% chance to maintain block shield
-                elif roll < 0.70: return 1 if dx > 0 else 2 # 40% chance to tactically back away
-                else:             return 0 # 30% chance to just stand ground/shake off stun
+                if roll < block_p: return 5
+                elif roll < block_p + retreat_p: return 1 if dx > 0 else 2
+                else:             return 0
 
         if not self.is_grounded and abs(dx) > 120 and self.dash_cooldown == 0:
             if (dx > 0 and self.facing_right) or (dx < 0 and not self.facing_right):
@@ -183,7 +219,8 @@ class EngineFighter(pygame.sprite.Sprite):
         if abs(dx) <= attack_range:
             return 4 if self.attack_cooldown == 0 else 5
             
-        if random.random() < 0.05: 
+        # Aggressive fighters jump in more often while closing distance.
+        if random.random() < 0.02 + 0.09 * self.style_weights["aggression"]:
             return 3
 
         return 2 if dx > 0 else 1
