@@ -46,6 +46,16 @@ def ensure_user(conn, user_id, username=None):
     )
 
 
+def register_user(user_id, username=None):
+    """Create a user with the default balance if absent. Returns True if created."""
+    with _tx() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)",
+            (str(user_id), username or str(user_id)),
+        )
+        return cur.rowcount > 0
+
+
 def _credit(conn, user_id, amount_change, transaction_type, external_reference_id=None, created_at=None):
     """Apply a points delta + ledger row inside an open transaction. Returns new balance."""
     cur = conn.execute(
@@ -96,12 +106,28 @@ def set_premium(user_id):
 
 
 def apply_donation_bonus(user_id, points=DONATION_BONUS_POINTS, external_reference_id=None):
-    """Donation webhook path: premium + bonus points, ledgered atomically."""
+    """Donation webhook path: premium + bonus points, ledgered atomically.
+
+    Idempotent on external_reference_id: a second call with the same provider
+    transaction id credits nothing. Returns (new_balance, already_processed).
+    """
     with _tx() as conn:
-        cur = conn.execute("UPDATE users SET is_premium = 1 WHERE user_id = ?", (str(user_id),))
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT points_balance FROM users WHERE user_id = ?", (str(user_id),)).fetchone()
+        if row is None:
             raise ValueError(f"user not found: {user_id}")
-        return _credit(conn, user_id, int(points), "DONATION_BONUS", external_reference_id)
+        if external_reference_id:
+            dup = conn.execute(
+                """
+                SELECT 1 FROM ledger_transactions
+                WHERE user_id = ? AND transaction_type = 'DONATION_BONUS' AND external_reference_id = ?
+                LIMIT 1
+                """,
+                (str(user_id), str(external_reference_id)),
+            ).fetchone()
+            if dup:
+                return row[0], True
+        conn.execute("UPDATE users SET is_premium = 1 WHERE user_id = ?", (str(user_id),))
+        return _credit(conn, user_id, int(points), "DONATION_BONUS", external_reference_id), False
 
 
 def grant_daily_if_due(user_id, amount=DAILY_GRANT_AMOUNT, now=None):
