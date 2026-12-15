@@ -130,10 +130,10 @@ Note: this sprint serves solo play first; streaming benefits for free.
 
 Goal: *Twitch chat drives the Sprint 1–3 services; removing Twitch removes nothing else.*
 
-- [ ] `bot.py` cleanup: credentials from env (Sprint 0), commands become thin wrappers: `!register` (fixed in Sprint 0), `!spawn`/create + list fighters, `!join`/`!leave` (exist), `!balance` (exist), `!stats <name>`, `!leaderboard`, `!bet <fighter> <amount>` wired to Sprint 2 wagering.
-- [ ] OBS guidance: the Pygame window *is* the source (window capture); optional browser overlay from FastAPI showing queue/odds/health later — only if window capture proves insufficient.
-- [ ] Mock/offline mode: `!mockpush` stays for solo testing; bot must be fully optional (arena + CLI run identically with bot.py closed).
-- [ ] Donation webhook last & hardened: verify provider signature/secret where available, idempotency key on `external_reference_id`, never parse amounts/trust from chat text alone. Move from `server.py` prototype to this only when real donations are intended.
+- [x] `bot.py` cleanup: credentials from env (Sprint 0), commands are thin wrappers over Sprint 1–2 services: `!register` (via `progression.register_user`), `!create <name> [chassis]` + `!myfighters`/`!fighters`, `!spawn` shows the best persisted fighter (ephemeral preview only if none), `!join`/`!leave`, `!balance` (+daily), `!stats <name|id>`, `!leaderboard [n]`, `!bet`/`!gamble` on the next match. Pure parse/format helpers (`parse_create_args`, `find_fighter_by_name_or_id`, `format_leaderboard`) are unit-tested without Twitch.
+- [x] OBS guidance: the Pygame window *is* the source (window capture — documented in README); no browser overlay built (only if window capture proves insufficient).
+- [x] Mock/offline mode: `!mockpush` stays for solo testing; bot is fully optional — arena + CLI run identically with `bot.py` closed (verified by headless live-loop smoke with no bot process).
+- [x] Donation webhook hardened (still prototype-grade, before real money): optional shared-secret header (`DONATION_WEBHOOK_SECRET`, constant-time compared, 401 on mismatch), idempotency on provider `external_id` (duplicate deliveries credit nothing), amount only validated `>0` (bonus is a fixed pool reward — never parsed from chat text), identity from the explicit `twitch_id` field. Also added `POST /api/v1/fighters/create` + `GET /api/v1/leaderboard` over the same services.
 
 **Exit criteria:** stream a full session (register → spawn → join → bet → fight → payout → leaderboard) with chat only; then repeat the identical session with the bot closed using the CLI. Both work.
 

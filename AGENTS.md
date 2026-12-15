@@ -55,8 +55,8 @@ never contain game rules, and removing them must never break the core.
 | `scripts/fighters.py` | Local fighter CLI: create/list/show | stays in `scripts/` |
 | `queue_manager.py` | Lobby `arena_queue` (closest-ELO pairing, FIFO tiebreak; persisted fighter if owned) | `services/queue_manager.py` |
 | `simulate_match.py` | Live window loop on `MatchRunner`: queue pull, betting window, settlement callback, `--speedup`/`--demo`/`--debug-hitboxes`; HUD/effects/backdrop renderer (Sprint 4); must run off the asyncio thread | `adapters/` renderer |
-| `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread | `adapters/twitch_bot.py` (Sprint 5) |
-| `server.py` | FastAPI: register + donation webhook prototype | `adapters/api_server.py` (harden Sprint 5) |
+| `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread; thin command wrappers over factory/progression/queue | `adapters/twitch_bot.py` |
+| `server.py` | FastAPI: register + fighter create + leaderboard + hardened donation webhook (secret header + idempotency) | `adapters/api_server.py` |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
 | `scripts/get_twitch_token.py` | Local OAuth helper: auth-code flow → fresh token pair in `.env` | stays in `scripts/` |
 | `archive/bootlegpokemon/` | Unrelated finished mini-game + its save — **do not touch** | stays archived |

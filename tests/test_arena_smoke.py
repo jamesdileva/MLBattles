@@ -21,6 +21,12 @@ import pytest
 from arena_env import SyndicateArenaEnv
 from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
 from queue_manager import ArenaQueueManager
+from bot import (
+    best_fighter_for_owner,
+    find_fighter_by_name_or_id,
+    format_leaderboard,
+    parse_create_args,
+)
 from fighter import EngineFighter
 from simulate_match import (
     HitEffects,
@@ -471,3 +477,76 @@ def test_backdrop_health_bar_and_hitbox_helpers():
     fighter.facing_right = True
     rect = _attack_hitbox_rect(fighter)
     assert rect.x == fighter.rect.right and rect.w == 40
+
+
+def test_bot_parse_create_args_and_lookup_helpers(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "bot.db"))
+    assert parse_create_args("!create Viper") == ("Viper", "STRIKER")
+    assert parse_create_args("!create Big Boy JUGGERNAUT") == ("Big Boy", "JUGGERNAUT")
+    assert parse_create_args("!create Big Boy") == ("Big Boy", "STRIKER")
+    assert parse_create_args("!create") == ("", "STRIKER")
+
+    viper = factory.create_fighter("alice", "Viper")
+    factory.create_fighter("bob", "ViperTwo")
+    assert find_fighter_by_name_or_id("viper")["fighter_id"] == viper["fighter_id"]
+    assert find_fighter_by_name_or_id(viper["fighter_id"])["fighter_name"] == "Viper"
+    assert find_fighter_by_name_or_id("nope") is None
+    assert best_fighter_for_owner("alice")["fighter_id"] == viper["fighter_id"]
+    assert best_fighter_for_owner("ghost") is None
+
+    text = format_leaderboard(progression.leaderboard(2))
+    assert "1. Viper" in text and "ELO 1000" in text
+
+
+def test_server_fighter_and_leaderboard_endpoints(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_FILE", str(tmp_path / "api.db"))
+    import server as api
+    from fastapi import HTTPException
+
+    created = api.create_fighter_endpoint(
+        api.FighterCreate(owner_id="alice", fighter_name="ApiViper", chassis_type="SKIRMISHER",
+                          weights={"aggression": 0.5, "evasion": 0.3, "defense": 0.2})
+    )
+    assert created["status"] == "QUEUED_FOR_TRAINING"
+    assert created["fighter_name"] == "ApiViper"
+    assert created["style_weights"]["aggression"] == pytest.approx(0.5)
+
+    with pytest.raises(HTTPException) as excinfo:
+        api.create_fighter_endpoint(api.FighterCreate(owner_id="alice", fighter_name="Bad", chassis_type="NOPE"))
+    assert excinfo.value.status_code == 422
+
+    board = api.leaderboard_endpoint(limit=5)
+    assert board["leaders"][0]["fighter_name"] == "ApiViper"
+
+
+def test_donation_webhook_secret_and_idempotency(tmp_path, monkeypatch):
+    _setup_betting(tmp_path, monkeypatch)
+    import server as api
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    def req(secret=None):
+        headers = [(b"x-webhook-secret", secret.encode())] if secret else []
+        return Request({"type": "http", "headers": headers})
+
+    monkeypatch.setenv("DONATION_WEBHOOK_SECRET", "testsecret")
+    payload = api.DonationWebhook(twitch_id="bettor", amount=5.0, message="hi", external_id="txn-1")
+
+    with pytest.raises(HTTPException) as excinfo:
+        api.receive_donation(payload, req("wrong"))
+    assert excinfo.value.status_code == 401
+    assert progression.get_balance("bettor") == 500
+
+    result = api.receive_donation(payload, req("testsecret"))
+    assert result["processed"] is True and result["balance"] == 5500
+
+    conn = database.get_db_connection()
+    premium = conn.execute("SELECT is_premium FROM users WHERE user_id = 'bettor'").fetchone()[0]
+    conn.close()
+    assert premium == 1
+
+    again = api.receive_donation(payload, req("testsecret"))
+    assert again["status"] == "DUPLICATE" and again["processed"] is False
+    assert progression.get_balance("bettor") == 5500
+    assert len([r for r in progression.ledger_history("bettor", limit=50)
+                if r["transaction_type"] == "DONATION_BONUS" and r["external_reference_id"] == "txn-1"]) == 1

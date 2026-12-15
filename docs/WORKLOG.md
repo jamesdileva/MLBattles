@@ -120,3 +120,18 @@ Entry template:
   - Sprite assets / animation frames are the next visual lever (Sprint 5 polish or backlog); current rects + particles carry the readability goal.
   - `enjoy.py` (arena_env human renderer) still uses plain labels — dev tool, not the stream window; unify only if it becomes a viewing path.
   - Screen shake uses `random` offsets per rendered frame; at high `--speedup` several hits can land per frame (particles capped at 300, shake clamped) — verified no errors in smoke.
+
+## 2026-12-15 — Sprint 5: stream adapter hardening (main, commits d7d9ec5, aab6153 + this commit)
+- **Goal:** Roadmap Sprint 5 exit — a full chat-only session works, and the identical session works with the bot closed.
+- **Why / decisions:**
+  - Chat stays a pure adapter: every new command (`!create`, `!myfighters`, `!stats`, `!leaderboard`, persisted-aware `!spawn`) delegates to `factory`/`progression`; parsing/formatting helpers are module-level pure functions so they are testable without Twitch. `!register` now goes through `progression.register_user` (no raw INSERT in the bot).
+  - Donation webhook hardening, proportionate to a local prototype: shared-secret header verified constant-time *when configured* (`DONATION_WEBHOOK_SECRET`), idempotency keyed on the provider `external_id` in the ledger (duplicate deliveries credit nothing — checked inside the same transaction as the credit), bonus is a fixed pool amount so the payload `amount` is only validated `>0` and never converted from chat text. Real provider signature schemes (Ko-fi/Streamlabs) still need their specific verification before real money flows — flagged, not faked.
+  - OBS needs no code: window capture of the same Pygame window (documented in README). No browser overlay built — window capture has proven sufficient; revisit only on evidence.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 26 passed (new: bot parse/lookup/format helpers on a temp DB; API fighter-create 200/422 + leaderboard endpoint; webhook wrong-secret 401 with balance untouched, correct-secret credit, duplicate-delivery no-op with exactly one ledger row).
+  - Bot-closed path: headless live-loop smoke (demo, 4×) runs and quits cleanly with no bot/Twitch process — same core loop as the streamed path.
+  - Owner live check still recommended for the chat commands themselves (`!create` → `!join` → `!bet` → `!leaderboard` in a real stream) — unit tests cover the service logic behind them, not Twitch's transport.
+- **Follow-ups / risks:**
+  - Sprint 6 backlog: mid-match interventions, boss mode, web fighter-creator dashboard, self-play league training.
+  - Webhook: add actual Ko-fi/Streamlabs signature verification when a real payment path is chosen; consider rate limiting if the tunnel is ever public.
+  - `!create` only supports name+chassis from chat (weights via CLI/dashboard) — deliberate, keeps chat UX one-liners.

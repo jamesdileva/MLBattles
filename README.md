@@ -17,11 +17,16 @@ create fighter  ->  train (PPO)  ->  battle (local window or headless)  ->  resu
 
 Streaming is an **optional social layer** on top of the same core, not the core itself:
 
-- **Twitch chat commands** (`!register`, `!spawn`, `!join`, `!leave`, `!balance`) let viewers
-  enter their fighters into the same queue a local player uses.
-- **OBS** just captures the same Pygame window everyone else watches — there is no
+- **Twitch chat commands** (`!register`, `!create <name> [chassis]`, `!myfighters`, `!stats <name>`,
+  `!leaderboard`, `!spawn`, `!join`, `!leave`, `!balance`, `!bet a|b <amount>`) let viewers
+  create fighters and enter the same queue a local player uses — each command is a thin
+  wrapper over the core services, so closing the bot changes nothing about the game.
+- **OBS** just captures the same Pygame window everyone else watches (window capture) — there is no
   separate "stream build".
 - Chat wagering and donation webhooks sit on top of match results; they never own game logic.
+  The donation webhook (`POST /api/v1/webhooks/donations`) requires the `x-webhook-secret`
+  header when `DONATION_WEBHOOK_SECRET` is set in `.env`, and is idempotent per provider
+  transaction id (`external_id`).
 
 Design rule: *every feature must work headless / solo before it gets a chat command or a webpage.*
 See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the sprint plan and what to build next.
