@@ -251,6 +251,16 @@ def create_scheduled_match(fighter_a_id, fighter_b_id, arena_type="CYBER_DOCK"):
         return match_id
 
 
+def cancel_match(match_id):
+    """Cancel an open (SCHEDULED/LIVE) match without settling (crash recovery)."""
+    with _tx() as conn:
+        cur = conn.execute(
+            "UPDATE matches SET match_status = 'CANCELLED' WHERE match_id = ? AND match_status IN ('SCHEDULED', 'LIVE')",
+            (str(match_id),),
+        )
+        return cur.rowcount > 0
+
+
 def start_match(match_id):
     """Close betting and mark a match LIVE. No-op if already LIVE; completed stays completed."""
     with _tx() as conn:
