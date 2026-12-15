@@ -21,7 +21,16 @@ import pytest
 from arena_env import SyndicateArenaEnv
 from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
 from queue_manager import ArenaQueueManager
-from simulate_match import brain_for_profile, brain_from_spec, choose_action
+from fighter import EngineFighter
+from simulate_match import (
+    HitEffects,
+    _attack_hitbox_rect,
+    _draw_health_bar,
+    _make_backdrop,
+    brain_for_profile,
+    brain_from_spec,
+    choose_action,
+)
 
 
 def test_random_episode_terminates_with_14dim_obs():
@@ -409,3 +418,56 @@ def test_queue_peek_next_match_does_not_pop(tmp_path, monkeypatch):
 
     queue.get_next_match()
     assert list(queue.lobby) == []
+
+
+def test_runner_emits_hit_events():
+    hits = []
+    runner = MatchRunner(
+        RunnerConfig(betting_frames=0, ko_frames=0, result_frames=0),
+        on_event=lambda e: hits.append(e) if e.kind == "hit" else None,
+    )
+    runner.load_match(factory.baseline_stats("Hitter"), factory.baseline_stats("Target"))
+    steps = 0
+    while not hits and steps < 1500 and runner.state != MatchState.STANDBY:
+        runner.step()
+        steps += 1
+    assert hits, "heuristic fighters should land at least one hit"
+    first = hits[0]
+    assert first.attacker_index in (0, 1)
+    assert first.damage > 0
+    assert isinstance(first.blocked, bool)
+
+
+def test_hit_effects_spawn_and_decay():
+    defender = EngineFighter(factory.baseline_stats("Target"), spawn_x=400, spawn_y=200)
+    effects = HitEffects()
+    effects.on_hit(attacker_index=0, defender=defender, damage=10, blocked=False)
+    assert effects.flash[1] == 6
+    assert effects.shake > 0
+    assert len(effects.particles) == 10
+
+    import pygame
+
+    screen = pygame.Surface((800, 400))
+    effects.draw(screen)  # must not raise
+    for _ in range(40):
+        effects.update()
+    assert effects.particles == []
+    assert effects.flash == [0, 0]
+    assert effects.shake == 0.0
+
+
+def test_backdrop_health_bar_and_hitbox_helpers():
+    import pygame
+
+    backdrop = _make_backdrop()
+    assert backdrop.get_size() == (800, 400)
+
+    screen = pygame.Surface((800, 400))
+    _draw_health_bar(screen, 16, 52, 330, 14, frac=0.5, ghost_frac=0.8, anchor_left=True)
+    _draw_health_bar(screen, 454, 52, 330, 14, frac=0.25, ghost_frac=0.6, anchor_left=False)
+
+    fighter = EngineFighter(factory.baseline_stats("Striker"), spawn_x=200, spawn_y=200)
+    fighter.facing_right = True
+    rect = _attack_hitbox_rect(fighter)
+    assert rect.x == fighter.rect.right and rect.w == 40

@@ -119,10 +119,10 @@ Goal: *the arena loop is a reliable service any adapter can drive: CLI, bot, or 
 Goal: *a solo player (or an OBS capture) can follow a fight without reading logs.*
 Note: this sprint serves solo play first; streaming benefits for free.
 
-- [ ] Real HUD: health bars (not just text names), timer, fighter names + style chips, "K.O.!" banner, crowd/spectator placeholders.
-- [ ] Hit feedback: flash/particles/slight screen-shake on landed hits; differentiate block (grey) visually beyond fill colour; show attack hitboxes only in a debug flag.
-- [ ] Arena dressing: floor/backdrop parallax-lite (static gradient + grid is fine), keep 60 FPS on a low-end laptop.
-- [ ] Optional sprite swap path: `EngineFighter` colour-rect remains the fallback; palette from factory (`STANDARD_NEON`/`GOLDEN_CYBER`/future chassis colours) drives fighter tint.
+- [x] Real HUD: mirrored health bars with recent-damage "ghost" segments (green→yellow→red), countdown timer (BETTING during the window), fighter names + chassis/style chips (`STRIKER A70 E15 D15`), big "K.O.!"/"DRAW!" banner with damage/frames recap, crowd strip along the top.
+- [x] Hit feedback: runner emits per-hit events (attacker/damage/blocked) → particle bursts, decaying screen shake, defender flash, and a blue block-shield outline; attack hitboxes drawn only with `--debug-hitboxes`.
+- [x] Arena dressing: pre-rendered backdrop (vertical gradient, wall panels, center emblem, gridded floor) + dynamic bobbing crowd silhouettes; static art is rendered once, per-frame work stays trivial (60 FPS on modest hardware — backdrop/crowd are a handful of draw calls).
+- [x] Sprite swap path: palette from factory drives fighter tint per chassis/gold premium (`STANDARD_NEON`/`CRIMSON`/`VIOLET`/`GOLDEN_CYBER`); colour-rects remain the rendering (no sprite assets yet — swap point is `EngineFighter.image` construction).
 
 **Exit criteria:** record a 30s clip; a viewer with zero context can tell who's winning and when the KO happened.
 

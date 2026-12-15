@@ -104,3 +104,19 @@ Entry template:
   - Sprint 4: visuals/HUD on top of runner states (KO/RESULT banners already render-ready via `runner.result`).
   - The live loop still polls the queue every frame and settlement runs on the pygame thread; acceptable at current scale (DB txns are short), revisit if chat volume grows.
   - `bot.py` still launches the loop with defaults (no demo/speedup flags) — fine for streaming; CLI flags are for local/promoter use.
+
+## 2026-12-15 — Sprint 4: watchability — HUD and hit feedback (main, commits 58bf052, 833700a + this commit)
+- **Goal:** Roadmap Sprint 4 — a zero-context viewer can tell who's winning and when the KO lands, solo or on stream (OBS captures the same window).
+- **Why / decisions:**
+  - Feedback is event-driven, not renderer-guessed: `MatchRunner` emits a `hit` RunnerEvent (attacker, damage, blocked) the frame damage lands, and the renderer's `HitEffects` turns it into particles/shake/flash. Renderer stays a pure observer (also reused by any future web overlay).
+  - HUD grammar mirrors fighting-game conventions: bars drain toward center from the outer edges, pale "ghost" segments lag behind real HP so damage reads at a glance, colour shifts green→yellow→red. Timer counts down the runner's frame budget; style chips (`STRIKER A70 E15 D15`) make profiles legible on stream.
+  - Backdrop is pre-rendered once (gradient/panels/emblem/grid); only the crowd strip (two bobbing rows, ~66 shapes) is dynamic — per-frame cost stays negligible at 60 FPS. Fighters are still palette-tinted rects (no sprite assets yet); the swap point is `EngineFighter.image` if/when sprites land.
+  - Hitboxes are debug-only (`--debug-hitboxes`, drawn on the strike frame via the same geometry `trigger_attack` uses) — default stream picture stays clean.
+- **Verification:**
+  - `python -m pytest tests/ -q` → 23 passed (new: runner emits hit events with attacker/damage/blocked; HitEffects spawn/decay/shake/flash lifecycle; backdrop/health-bar/hitbox helper rendering on dummy surfaces).
+  - Headless live-loop smoke (dummy SDL): demo mode at 4× speedup with `--debug-hitboxes` — matches launch, trade hits, relaunch after KO, clean QUIT exit.
+  - Human check still recommended: run `python simulate_match.py --demo` (or the bot) and eyeball a 30s stretch — automated tests can't judge readability.
+- **Follow-ups / risks:**
+  - Sprite assets / animation frames are the next visual lever (Sprint 5 polish or backlog); current rects + particles carry the readability goal.
+  - `enjoy.py` (arena_env human renderer) still uses plain labels — dev tool, not the stream window; unify only if it becomes a viewing path.
+  - Screen shake uses `random` offsets per rendered frame; at high `--speedup` several hits can land per frame (particles capped at 300, shake clamped) — verified no errors in smoke.
