@@ -140,7 +140,7 @@ Goal: *Twitch chat drives the Sprint 1–3 services; removing Twitch removes not
 ### Sprint 6 — Chaos, social & automation (backlog, pick by demand)
 
 - [x] Mid-match chat interventions — **Chaos Director** (`chaos_director.py`): `!heal a|b` (200 pts, +25 HP), `!zap a|b` (300 pts, 15 dmg, blocked→quarter), `!laser` (500 pts, 12 dmg to both). Charged at queue time via the ledger (`CHAOS_SPEND`; atomic `progression.spend_points`), applied by `MatchRunner` at the start of the next LIVE frame (lethal chaos ends the match), refunded if still queued at match end/error/abort (`CHAOS_REFUND`). Renderer reacts via `chaos` events (heal sparkles, zap burst, laser beam). Bits/donation-paid chaos remains future work.
-- Boss mode: chat-spawned grunts vs one overpowered trained boss (reuse fighter/env with scaled stats).
+- [x] Boss mode (**Sprint 6 item 2, done**): `!bossstart` (mods — caller's best persisted fighter scaled ×3 HP / ×1.5 ATK / +5 DEF, or the house BOSS from `BOSS_MODEL_PATH`/heuristic), `!bossjoin` drop-in grunts (max 6 alive, one per chatter, persisted or ephemeral stats), `!bossend`. `BossFightRunner` targets nearest grunt / gangs the boss; timeout (*boss survives*) counts as a boss win. No wagers/ELO on boss fights (1v1 progression schema) — spectacle layer on the same physics/brains.
 - Fighter creator web UI on FastAPI (sliders for style weights, chassis/gem pickers) — the blueprint's dashboard; only after CLI creation is proven.
 - Self-play league training + ONNX export for fast inference; dedicated/cloud rig for 24/7 unattended runs (blueprint Sprint 8) — only with a stability track record locally.
 

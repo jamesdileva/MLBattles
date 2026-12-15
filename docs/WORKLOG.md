@@ -149,3 +149,19 @@ Entry template:
   - Items 2–4 next, one at a time per owner direction: Boss Fight mode, web fighter-creator dashboard, self-play league training + ONNX/cloud.
   - Chaos damage counts toward match damage stats (audience-inflicted) — acceptable for streaks/recap, revisit if stat purity matters.
   - No rate limiting per user (a wealthy chatter can chain zaps frame-by-frame at 300 pts each); tune costs/cooldowns from live play.
+
+## 2026-12-15 — Sprint 6.2: Boss Fight mode (main, commits 679204a, 3a28905 + this commit)
+- **Goal:** Roadmap Sprint 6 backlog item 2 — chat teams up against one overpowered boss.
+- **Why / decisions:**
+  - Separate multi-fighter `BossFightRunner` rather than generalizing the 1v1 `MatchRunner`: boss targeting (nearest grunt), gang-up grunt targeting, drop-in spawns, and team-win conditions don't map cleanly onto p1/p2, and the 1v1 path (betting/ELO/chaos) is heavily tested. Boss fights deliberately carry no wagers/ELO (progression schema is 1v1) — spectacle layer on the same physics/brains.
+  - Boss stats are multiplicative scaling of a real profile (`boss_stats`: ×3 HP, ×1.5 ATK, +5 DEF, ×1.4 scale) so a trained champion profile makes a credible boss; `!bossstart` falls back to a house BOSS (PPO via `BOSS_MODEL_PATH` env, else heuristic). Timeout counts as a boss win (survived the timer = challenge failed).
+  - Live loop gives an active boss fight stage precedence over the queue (1v1 runner pauses untouched — `!bossstart` is gated to STANDBY so no match is interrupted), with a ~2s result recap before the queue resumes. Chaos interventions stay 1v1-only (director binds to MatchRunner matches).
+- **Verification:**
+  - `python -m pytest tests/ -q` → 36 passed (scaling math, full-fight outcome/damage integrity, grunt cap + one-per-user, lethal-grunt ending, boss permission helper).
+  - Headless sanity: 3 heuristic grunts kill the ×3-HP boss in 1510 frames (boss HP 300, grunt damage sums exactly to boss_damage_taken).
+  - Cross-thread live smoke (temp script): started a boss fight into the running loop from the main thread, queued a grunt (`pending -> spawned`, 373 frames at 4×), clean quit.
+  - Balance is a first guess (3 grunts ≈ boss-kill in ~25s vs heuristic boss); tune multipliers from live play.
+- **Follow-ups / risks:**
+  - Items 3–4 next: web fighter-creator dashboard, self-play league training + ONNX/cloud.
+  - Boss PPO brains spawn center-arena (outside training spawn ranges) — works via mirrored/nearest targeting in practice, but a boss-specific training distribution is a future lever.
+  - No per-grunt rewards yet (grunts are free to join); could pay damage-dealt points in a later economy pass.

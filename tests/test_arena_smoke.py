@@ -23,10 +23,12 @@ from match_runner import MatchRunner, MatchState, RunnerConfig, run_match
 from queue_manager import ArenaQueueManager
 from bot import (
     best_fighter_for_owner,
+    can_manage_boss,
     find_fighter_by_name_or_id,
     format_leaderboard,
     parse_create_args,
 )
+from boss import BossFightRunner, boss_stats, run_boss_fight
 from chaos_director import ChaosDirector, apply_chaos_to_fighters, parse_side_arg
 from fighter import EngineFighter
 from simulate_match import (
@@ -615,6 +617,64 @@ def test_runner_applies_lethal_chaos(tmp_path, monkeypatch):
     chaos_events = [e for e in events if e.kind == "chaos"]
     assert chaos_events and chaos_events[0].chaos_outcome["action"] == "zap"
     assert progression.get_balance("bettor") == 200
+
+
+def test_boss_stats_scaling():
+    scaled = boss_stats(factory.baseline_stats("Champ"))
+    assert scaled["hp"] == 300
+    assert scaled["attack_power"] == 21
+    assert scaled["defense"] == 9
+    assert scaled["speed"] == pytest.approx(5.46)
+    assert scaled["scale_multiplier"] == pytest.approx(1.4)
+    assert scaled["fighter_name"] == "BOSS Champ"
+    assert boss_stats(scaled)["fighter_name"] == "BOSS Champ"  # no double prefix
+
+
+def test_run_boss_fight_outcome_integrity():
+    boss = boss_stats(factory.baseline_stats("Champ"))
+    grunts = [{"stats": factory.baseline_stats(f"G{i}"), "label": f"G{i}", "user_id": f"u{i}"} for i in range(3)]
+    result = run_boss_fight(boss, grunts=grunts, seed=0)
+    assert result.winner_side in ("boss", "grunts", None)
+    assert result.boss_damage_taken == sum(g.damage_to_boss for g in result.grunts)
+    assert result.boss_hp == result.boss_max_hp - result.boss_damage_taken or result.boss_hp == 0
+    if result.winner_side == "grunts":
+        assert result.boss_hp == 0
+    if result.winner_side == "boss" and not result.timeout:
+        assert all(not g.alive for g in result.grunts)
+
+
+def test_boss_grunt_caps_and_uniqueness():
+    runner = BossFightRunner()
+    runner.start(boss_stats(factory.baseline_stats("Boss")),
+                 initial_grunts=[{"stats": factory.baseline_stats("G0"), "label": "G0", "user_id": "u0"}])
+    with pytest.raises(ValueError, match="already has a grunt"):
+        runner.add_grunt(factory.baseline_stats("G0b"), label="G0b", user_id="u0")
+    for i in range(1, 6):
+        runner.add_grunt(factory.baseline_stats(f"G{i}"), label=f"G{i}", user_id=f"u{i}")
+    with pytest.raises(ValueError, match="full"):
+        runner.add_grunt(factory.baseline_stats("G6"), label="G6", user_id="u6")
+
+
+def test_boss_lethal_grunt_ends_fight():
+    runner = BossFightRunner(max_frames=2000)
+    runner.start(boss_stats(factory.baseline_stats("Boss")),
+                 initial_grunts=[{"stats": factory.baseline_stats("GiantKiller"), "label": "GiantKiller", "user_id": "u1"}])
+    runner.boss.hp = 5
+    steps = 0
+    while not runner.ended and steps < 1500:
+        runner.step()
+        steps += 1
+    assert runner.ended and runner.result.winner_side == "grunts"
+    assert runner.result.boss_hp == 0
+
+
+def test_can_manage_boss_permissions():
+    from types import SimpleNamespace
+
+    assert can_manage_boss(SimpleNamespace(id="1", broadcaster=True, moderator=False, badges=[]), "999")
+    assert can_manage_boss(SimpleNamespace(id="2", broadcaster=False, moderator=False, badges={"moderator": "1"}), "999")
+    assert can_manage_boss(SimpleNamespace(id="999", broadcaster=False, moderator=False, badges=[]), "999")
+    assert not can_manage_boss(SimpleNamespace(id="3", broadcaster=False, moderator=False, badges=[]), "999")
 
 
 def test_hit_effects_on_chaos():

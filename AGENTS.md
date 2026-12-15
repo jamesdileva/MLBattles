@@ -51,11 +51,12 @@ never contain game rules, and removing them must never break the core.
 | `factory.py` | Persisted profiles (`create_fighter`/`get_fighter_profile`/`list_fighters`) + points/premium modifiers; ephemeral `spawn_fighter_profile` for the Twitch queue | `services/factory.py` |
 | `progression.py` | **Single writer** for points/ELO/W-L: ledger credits, match lifecycle, wager escrow/payout/refund, daily grant, leaderboard/stats | `services/progression.py` |
 | `chaos_director.py` | Mid-match interventions (`!heal`/`!zap`/`!laser`): ledger-charged queue applied by the runner per LIVE frame, refunds on match end | `services/chaos_director.py` |
+| `boss.py` | Boss Fight mode: stat scaling, multi-fighter `BossFightRunner` (boss vs ≤6 drop-in grunts), shared `BOSS_MANAGER` for chat thread + live loop | `services/boss.py` |
 | `match_runner.py` | `MatchRunner` state machine (STANDBY→BETTING→LIVE→KO→RESULT, callbacks, crash recovery) + `run_match()` → `MatchResult`; also owns brain helpers (`brain_from_spec`/`choose_action`, P2 mirroring) | `services/match_runner.py` |
 | `battle.py` | Headless battle CLI (`heuristic\|ppo:<path>\|fighter:<id>`, aggregate table) | `scripts/` or training tooling |
 | `scripts/fighters.py` | Local fighter CLI: create/list/show | stays in `scripts/` |
 | `queue_manager.py` | Lobby `arena_queue` (closest-ELO pairing, FIFO tiebreak; persisted fighter if owned) | `services/queue_manager.py` |
-| `simulate_match.py` | Live window loop on `MatchRunner`: queue pull, betting window, settlement callback, `--speedup`/`--demo`/`--debug-hitboxes`; HUD/effects/backdrop renderer (Sprint 4); must run off the asyncio thread | `adapters/` renderer |
+| `simulate_match.py` | Live window loop on `MatchRunner`: queue pull, betting window, settlement callback, `--speedup`/`--demo`/`--debug-hitboxes`; HUD/effects/backdrop renderer (Sprint 4); boss-mode precedence + renderer (Sprint 6.2); must run off the asyncio thread | `adapters/` renderer |
 | `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread; thin command wrappers over factory/progression/queue | `adapters/twitch_bot.py` |
 | `server.py` | FastAPI: register + fighter create + leaderboard + hardened donation webhook (secret header + idempotency) | `adapters/api_server.py` |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
