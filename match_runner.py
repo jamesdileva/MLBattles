@@ -142,11 +142,14 @@ class RunnerConfig:
 
 @dataclass
 class RunnerEvent:
-    kind: str  # "state" | "match_end" | "error"
+    kind: str  # "state" | "match_end" | "error" | "hit"
     state: MatchState
     match_id: str | None = None
     result: MatchResult | None = None
     error: Exception | None = None
+    attacker_index: int | None = None  # "hit" events only: 0 = p1 dealt, 1 = p2 dealt
+    damage: int = 0
+    blocked: bool = False
 
 
 class MatchRunner:
@@ -249,8 +252,18 @@ class MatchRunner:
             self.sprites.update()
             self.p1.resolve_combat(a1, opponent=self.p2)
             self.p2.resolve_combat(a2, opponent=self.p1)
-            self._damage_by_p1 += max(0, hp2_before - self.p2.hp)
-            self._damage_by_p2 += max(0, hp1_before - self.p1.hp)
+            dealt_by_p1 = max(0, hp2_before - self.p2.hp)
+            dealt_by_p2 = max(0, hp1_before - self.p1.hp)
+            self._damage_by_p1 += dealt_by_p1
+            self._damage_by_p2 += dealt_by_p2
+            # Per-hit events drive renderer feedback (particles/shake/flash).
+            # Guarded by _emit, so observers can never break the sim.
+            if dealt_by_p1 > 0:
+                self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
+                                       attacker_index=0, damage=dealt_by_p1, blocked=self.p2.is_blocking))
+            if dealt_by_p2 > 0:
+                self._emit(RunnerEvent("hit", MatchState.LIVE, match_id=self.match_id,
+                                       attacker_index=1, damage=dealt_by_p2, blocked=self.p1.is_blocking))
 
             winner_index = None
             timeout = False
