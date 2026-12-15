@@ -261,29 +261,6 @@ def update_fighter_brain(fighter_id, brain, brain_model=None, status=None):
     return get_fighter_profile(fighter_id) if changed else None
 
 
-def record_match_result(winner_id=None, loser_id=None):
-    """Increment W/L counters for a finished match (ELO arrives in Sprint 2)."""
-    if not winner_id and not loser_id:
-        return
-    if winner_id and loser_id and str(winner_id) == str(loser_id):
-        return
-    conn = get_db_connection()
-    try:
-        if winner_id:
-            conn.execute(
-                "UPDATE fighters SET total_wins = total_wins + 1 WHERE fighter_id = ?",
-                (str(winner_id),),
-            )
-        if loser_id:
-            conn.execute(
-                "UPDATE fighters SET total_losses = total_losses + 1 WHERE fighter_id = ?",
-                (str(loser_id),),
-            )
-        conn.commit()
-    finally:
-        conn.close()
-
-
 if __name__ == "__main__":
     import sys
 
