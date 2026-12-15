@@ -225,4 +225,19 @@ Entry template:
   - First-run installs still need internet + a few GB-free disk for torch wheels; cold-cache timing is machine/network dependent (proof here benefited from the local pip cache, though resolution/install itself was exercised end-to-end).
   - Re-run `docs/PACKAGING.md`'s proof checklist whenever the builder or bootstrap changes.
   - Roadmap + audit + polish + packaging are now all complete; next direction is owner's (new features, public release prep, or live-stream operation).
+
+## 2026-12-15 — All-in-one exe (PyInstaller onedir) (main, commits 6e66099, 21d94cf + this commit)
+- **Goal:** Owner request — double-clickable all-in-one app (dashboard/demo/bot, bot optional) with no Python install for end users.
+- **Why / decisions:**
+  - Form factor chosen with the owner: full **onedir** bundle (exe + `_internal/`) over onefile — onefile would extract multi-GB to temp per launch and torch frequently breaks in that mode; onedir zips to ~0.24 GB. Full dependency set included (torch/SB3/onnxruntime) so dashboard training works frozen via the launcher's hidden `train.py` worker mode.
+  - `app_launcher.py` is the PyInstaller entry: same menu as `START_WINDOWS.bat`, modes import normally in-process, dispatch failures (e.g. bot without `.env`) print an error and return to the menu instead of exiting.
+  - Frozen data paths: launcher chdirs to the exe folder (DB/.env/models live there, manageable), and the training subprocess cwd is frozen-aware.
+- **Verification:**
+  - `python scripts/build_exe.py` → `dist-exe/MLBattles/MLBattles.exe` (app folder ~0.69 GB) + `dist/MLBattles-win64-exe.zip` (0.24 GB).
+  - Frozen smokes: menu exit rc0; dashboard HTTP 200 from a foreign cwd with DB created next to the exe (not cwd); arena demo opens its window and fights (real display — dummy-SDL hangs inside the frozen bundle, test-only artifact); bot choice without `.env` → friendly `ERROR … returning to menu`, then clean exit.
+  - Source tree unaffected: pytest/ruff remain green on the launcher/builder code.
+- **Follow-ups / risks:**
+  - The exe artifacts are local/dist-folder only (gitignored, multi-hundred-MB) — publish via a GitHub Release asset rather than git.
+  - Rebuild after any dependency or entry-point change (`scripts/build_exe.py`, several minutes).
+  - Code signing / SmartScreen warnings for an unsigned exe are expected on a foreign Windows machine; document "More info → Run anyway" if distributing beyond the owner.
   - Owner: optionally revoke the pre-rotation access token and enable GitHub secret scanning (F1) — repo settings, not code.

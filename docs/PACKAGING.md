@@ -36,9 +36,30 @@ virgin DB, and `START_WINDOWS.bat` menu exit — all green. (Re-run this proof
 whenever the package builder or `START_WINDOWS.bat` changes; the fresh
 install downloads PyTorch-sized wheels on a cold pip cache.)
 
-## Not (yet) a PyInstaller exe
+## All-in-one exe (PyInstaller onedir)
 
-An `.exe` bundle of torch+pygame+twitchio would be multiple GB and fragile
-(native DLLs, model paths); the zip + venv bootstrap is smaller, auditable,
-and matches the local-first design. Revisit only if end-user Python
-installation proves to be a real barrier.
+```powershell
+python scripts/build_exe.py
+# -> dist-exe/MLBattles/MLBattles.exe  (app folder ~0.69 GB)
+# -> dist/MLBattles-win64-exe.zip      (~0.24 GB, for distribution)
+```
+
+No Python install needed on the end user's machine: the onedir bundle
+contains the interpreter and every dependency (torch/SB3/ONNX included).
+Unpack, double-click `MLBattles.exe`, and the same menu as
+`START_WINDOWS.bat` appears (dashboard / arena demo / bot / exit).
+Data (`.env`, `project_data.db`, `trained_models/`) lives **next to the exe**
+— keep the folder somewhere writable (Desktop/Documents, not Program Files).
+Dashboard background training works frozen too: the launcher routes the
+training subprocess (`sys.executable train.py …`) to `train.main()`.
+
+Verified on the built exe: menu exit; dashboard served over HTTP with the DB
+created next to the exe (not the launch cwd); arena demo window opens and
+fights (real display — the dummy-SDL driver hangs inside the frozen bundle,
+a test-environment artifact only); bot choice without `.env` prints a
+friendly error and returns to the menu instead of crashing.
+
+A single-file (onefile) exe was rejected: multi-GB temp extraction on every
+launch and torch gets fragile in that mode. Onedir + zip is the reliable
+"all-in-one app" shape; if end-user Python installation ever proves to be
+the barrier, this is the artifact to ship instead of the source zip.

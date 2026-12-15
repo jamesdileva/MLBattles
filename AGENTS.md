@@ -64,6 +64,7 @@ never contain game rules, and removing them must never break the core.
 | `templates/dashboard.html` | Single-file Fighter Creator dashboard (create/weights/train UI, no external assets) | `adapters/` web assets |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
 | `scripts/build_package.py` + `START_WINDOWS.bat` | Windows unpack-and-run zip builder + double-click bootstrap (venv/deps/.env/menu) | packaging (see `docs/PACKAGING.md`) |
+| `app_launcher.py` + `scripts/build_exe.py` | All-in-one PyInstaller app (`MLBattles.exe` menu: dashboard/demo/bot) + onedir builder/zip | packaging (see `docs/PACKAGING.md`) |
 | `scripts/get_twitch_token.py` | Local OAuth helper: auth-code flow → fresh token pair in `.env` | stays in `scripts/` |
 | `archive/bootlegpokemon/` | Unrelated finished mini-game + its save — **do not touch** | stays archived |
 
