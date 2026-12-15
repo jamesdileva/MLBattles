@@ -30,7 +30,7 @@ from bot import (
 )
 from boss import BossFightRunner, boss_stats, run_boss_fight
 from chaos_director import ChaosDirector, apply_chaos_to_fighters, parse_side_arg
-from fighter import EngineFighter
+from fighter import EngineFighter, mirror_state
 from simulate_match import (
     HitEffects,
     _attack_hitbox_rect,
@@ -675,6 +675,55 @@ def test_can_manage_boss_permissions():
     assert can_manage_boss(SimpleNamespace(id="2", broadcaster=False, moderator=False, badges={"moderator": "1"}), "999")
     assert can_manage_boss(SimpleNamespace(id="999", broadcaster=False, moderator=False, badges=[]), "999")
     assert not can_manage_boss(SimpleNamespace(id="3", broadcaster=False, moderator=False, badges=[]), "999")
+
+
+def test_mirror_state_helper():
+    state = mirror_state([100, 200, 5, -3, 80, 1, 0])
+    assert list(state) == [700, 200, -5, -3, 80, 1, 0]
+
+
+def test_policy_opponent_uses_mirrored_obs_and_swaps_actions():
+    class StubPolicy:
+        def __init__(self):
+            self.seen = None
+
+        def predict(self, obs, deterministic=True):
+            self.seen = obs
+            return np.array([1]), None  # canonical "move left"
+
+    stub = StubPolicy()
+    env = SyndicateArenaEnv(render_mode="headless", opponent_mode="policy", opponent_policy=stub)
+    env.reset(seed=2)
+    p2_x = env.player_2.pos_x
+    action = env._opponent_action()
+    assert stub.seen[0] == pytest.approx(800.0 - p2_x)  # canonical P1 orientation
+    assert action == 2  # canonical left -> real right for the P2 fighter
+
+
+def test_onnx_export_and_runtime_match_sb3(tmp_path):
+    import pathlib
+
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnx")
+    model_path = pathlib.Path(__file__).resolve().parent.parent / "trained_models" / "syndicate_ppo_v1.zip"
+    if not model_path.exists():
+        pytest.skip("no trained model artifact present (gitignored)")
+
+    from onnx_policy import OnnxPolicy, export_onnx
+
+    out = str(tmp_path / "model.onnx")
+    export_onnx(str(model_path), out)
+    assert pathlib.Path(out).exists()
+
+    policy = OnnxPolicy(out)
+    obs = np.random.default_rng(0).normal(size=(14,)).astype(np.float32)
+    action, _ = policy.predict(obs, deterministic=True)
+    assert 0 <= int(np.asarray(action).reshape(-1)[0]) <= 6
+
+    from stable_baselines3 import PPO
+
+    sb3_action, _ = PPO.load(str(model_path)).predict(obs, deterministic=True)
+    assert int(np.asarray(action).reshape(-1)[0]) == int(np.asarray(sb3_action).reshape(-1)[0])
 
 
 def test_hit_effects_on_chaos():

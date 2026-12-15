@@ -180,3 +180,19 @@ Entry template:
   - Item 4 next: self-play league training + ONNX export / dedicated-rig notes.
   - Jobs registry is in-memory (lost on server restart) — fine for a local dashboard; a DB-backed queue would be the cloud-rig design.
   - No auth on the API (localhost tool by design); do not expose `server.py` beyond localhost without adding auth first.
+
+## 2026-12-15 — Sprint 6.4: self-play league training + ONNX export (main, commits ca08fcb, 838a59d + this commit)
+- **Goal:** Roadmap Sprint 6 backlog item 4 (last item) — generational self-play training, ONNX inference path, dedicated-rig runbook.
+- **Why / decisions:**
+  - Self-play via frozen snapshots in the existing env (`opponent_mode="policy"`): each generation loads the previous checkpoint as a separate frozen opponent and *continues* training the current model against it (true iterative self-play), with per-generation evaluation vs the previous snapshot and vs heuristic so regression is visible, not assumed.
+  - The frozen opponent sees mirrored canonical observations (same trick as P2 brains in battle) with left/right actions swapped back — snapshot policies only ever trained as P1. `mirror_state` moved to `fighter.py` as the single shared helper.
+  - ONNX export wraps the policy distribution once (`argmax` action + `probs` outputs); runtime `predict` mirrors the SB3 interface (deterministic argmax or sampled from probs), so `onnx:` brains drop into battle/simulate unchanged. Models are ~24 KB — CPU inference, no GPU needed anywhere in this project to date.
+  - Dedicated/cloud rig delivered as a runbook (`docs/DEPLOYMENT.md`), not infra code: no hosted deployment exists, and 24/7 operation is explicitly gated on a local stability track record (Sprint 3 crash recovery is the per-match layer; host supervision is systemd/Task Scheduler + restart-on-failure).
+- **Verification:**
+  - `python -m pytest tests/ -q` → 41 passed (new: shared mirror helper, policy-opponent mirrored obs + action swap through a stub, ONNX export→runtime deterministic parity with SB3 on the Sprint 0 artifact — skipped cleanly when no artifact is present).
+  - Live league run (`--init-model syndicate_ppo_v1 --generations 2 --timesteps-per-gen 20000 --eval-matches 5`): init 4W/1L vs heuristic → gen1 beats init 3–2 and heuristic 5–0 → gen2 beats gen1 4–1 and heuristic 5–0. Checkpoints in `trained_models/league_test/` (gitignored).
+  - ONNX: `gen2` exported and battled via `battle.py --p1 onnx:...gen2.onnx` → 3–0 vs heuristic (300 damage inflicted), deterministic action parity with SB3 verified in tests.
+- **Follow-ups / risks:**
+  - Roadmap backlog is now exhausted; next phase per owner direction: audit/polish, then a Windows unpack-and-run package.
+  - League eval uses `baseline_stats` heuristic (not the stronger gatekeeper config) — relative comparisons still valid, absolute numbers flatter the models.
+  - Legacy TorchScript ONNX exporter emits deprecation warnings on current torch; revisit if a future torch removes it (the wrapper is export-API-thin).

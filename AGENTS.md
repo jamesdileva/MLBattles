@@ -53,7 +53,9 @@ never contain game rules, and removing them must never break the core.
 | `chaos_director.py` | Mid-match interventions (`!heal`/`!zap`/`!laser`): ledger-charged queue applied by the runner per LIVE frame, refunds on match end | `services/chaos_director.py` |
 | `boss.py` | Boss Fight mode: stat scaling, multi-fighter `BossFightRunner` (boss vs ≤6 drop-in grunts), shared `BOSS_MANAGER` for chat thread + live loop | `services/boss.py` |
 | `match_runner.py` | `MatchRunner` state machine (STANDBY→BETTING→LIVE→KO→RESULT, callbacks, crash recovery) + `run_match()` → `MatchResult`; also owns brain helpers (`brain_from_spec`/`choose_action`, P2 mirroring) | `services/match_runner.py` |
-| `battle.py` | Headless battle CLI (`heuristic\|ppo:<path>\|fighter:<id>`, aggregate table) | `scripts/` or training tooling |
+| `battle.py` | Headless battle CLI (`heuristic\|ppo:<path>\|onnx:<path>\|fighter:<id>`, aggregate table) | `scripts/` or training tooling |
+| `league.py` | Self-play league training: generational frozen-snapshot opponents + per-gen evaluation | `training/` |
+| `onnx_policy.py` + `scripts/export_onnx.py` | ONNX export (SB3 policy → argmax+probs) and onnxruntime brain (`predict` interface) | `training/` / scripts |
 | `scripts/fighters.py` | Local fighter CLI: create/list/show | stays in `scripts/` |
 | `queue_manager.py` | Lobby `arena_queue` (closest-ELO pairing, FIFO tiebreak; persisted fighter if owned) | `services/queue_manager.py` |
 | `simulate_match.py` | Live window loop on `MatchRunner`: queue pull, betting window, settlement callback, `--speedup`/`--demo`/`--debug-hitboxes`; HUD/effects/backdrop renderer (Sprint 4); boss-mode precedence + renderer (Sprint 6.2); must run off the asyncio thread | `adapters/` renderer |
@@ -138,6 +140,8 @@ python scripts/fighters.py create --owner alice --name Viper --chassis STRIKER  
 python scripts/fighters.py leaderboard --limit 5                              # ELO board (Sprint 2 services)
 python train.py                        # PPO on arena_env (50k steps default, ~1 min)
 python train.py --fighter <id> --timesteps 20000 --out trained_models/x        # train a persisted profile (weights matter)
+python league.py --init-model trained_models/syndicate_ppo_v1 --generations 2 # self-play league
+python scripts/export_onnx.py trained_models/league/gen2                       # ONNX export for fast inference
 python enjoy.py --headless --episodes 1
 python -m pytest tests/ -q             # headless smoke tests
 uvicorn server:app --reload            # optional API, localhost:8000
