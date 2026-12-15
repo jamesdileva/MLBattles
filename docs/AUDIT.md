@@ -158,3 +158,38 @@ residual-medium (secrets in pre-rotation history) deserve attention first.
 6. F8 (optional): shared `step_fighters` extraction if touching combat anyway.
 7. F1: owner revokes old access token for completeness; enable GitHub
    secret scanning. F9/F10/F11: package-phase decisions.
+
+## Polish resolution (2026-12-15, commits 90b74fc, 1db3832, 4f8bea1 + docs)
+
+- **F1 (residual, owner action):** credentials already rotated (Sprint 0);
+  optional owner revoke of the old access token + GitHub secret-scanning
+  settings remain manual repo-owner steps. No history rewrite.
+- **F2/F4 (done):** optional `API_TOKEN` (`x-api-token`, constant-time)
+  guards fighter create/weights/train endpoints (unset = localhost dev
+  mode, backward compatible); startup warning when
+  `DONATION_WEBHOOK_SECRET` is unset; training `out` constrained under
+  `trained_models/` (422 otherwise); max 2 concurrent training jobs (429);
+  dashboard gained an API-token field.
+- **F3 (done, runtime):** upgraded aiohttp 3.14.5, urllib3 2.8.1,
+  certifi 2026.11.20, multidict 7.2.1, anyio 4.16.0, torch 2.15.0,
+  filelock 4.6.1 in the venv. `pip-audit` after: 82 → 13 rows, remaining
+  are pip/setuptools (build tooling, not app runtime). `pip check` clean;
+  full tests + a 2k-step training smoke green on the new stack.
+  Transitive versions still float at install time (requirements.txt pins
+  direct deps only) — a lockfile is a package-phase decision (F9).
+- **F5 (done):** `MLBATTLES_QUIET_HITS=1` silences hit/block/dash prints
+  (training/eval); live arena keeps them by default. Blind-except guards
+  intentionally retained (runner crash recovery), now documented in
+  `pyproject.toml` rule selection.
+- **F6 (done):** `pyproject.toml` ruff config (E4/E7/E9/F/I; legacy E701
+  one-liners in `fighter.py` excepted), safe fixes applied,
+  `ruff check .` → clean. CI workflow added (Python 3.12: ruff + compile
+  smoke + headless pytest).
+- **F7 (done):** README current-state/run sections rewritten to
+  post-Roadmap reality.
+- **F8 (deferred):** shared `step_fighters` extraction not done — combat
+  logic is stable and test-covered in both places; revisit only when
+  touching combat rules.
+- **F9/F10/F11 (package phase):** LICENSE + packaging metadata decided
+  during the Windows package build; model-loading trust boundary and the
+  `arena_env` human-render QUIT quirk accepted as documented.

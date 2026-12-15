@@ -196,3 +196,19 @@ Entry template:
   - Roadmap backlog is now exhausted; next phase per owner direction: audit/polish, then a Windows unpack-and-run package.
   - League eval uses `baseline_stats` heuristic (not the stronger gatekeeper config) — relative comparisons still valid, absolute numbers flatter the models.
   - Legacy TorchScript ONNX exporter emits deprecation warnings on current torch; revisit if a future torch removes it (the wrapper is export-API-thin).
+
+## 2026-12-15 — Polish round (audit F1–F11 follow-ups) (main, commits 90b74fc, 1db3832, 4f8bea1 + this commit)
+- **Goal:** Work the `docs/AUDIT.md` prioritized backlog top-down before packaging security/performance fixes into the Windows package.
+- **Why / decisions:**
+  - API hardening is opt-in (`API_TOKEN` unset = previous localhost behaviour) so existing local workflows/tests don't break; the dashboard grew a token field to match. Training `out` is constrained to `trained_models/` and concurrent jobs capped at 2 (429) — the endpoint is a local-dev convenience, not a job scheduler.
+  - Dependency upgrades were done in-venv (aiohttp/urllib3/certifi/multidict/anyio/torch/filelock) rather than by pinning transitives in requirements.txt; a generated lockfile belongs to the clean-venv packaging proof, where the full closure gets frozen once.
+  - Ruff adoption is deliberately narrow (E4/E7/E9/F/I): BLE blind-except guards in the runner are intentional architecture (crash recovery), and fighter.py's one-line dispatch style is excepted rather than churned. `_log_hit` gate keeps live-arena colour by default while letting training/eval run quiet.
+  - Deferred: F8 shared combat-step extraction (stable + tested in both places; only worth it alongside a combat change), F1 owner-side revoke/scanning toggles, F9 license/packaging metadata.
+- **Verification:**
+  - `python -m ruff check .` → all checks passed (pyproject config).
+  - `python -m pip check` clean; `pip-audit` runtime vulnerabilities 82 → 13 rows (pip/setuptools only).
+  - `python -m pytest tests/ -q` → 43 passed (new: API-token guard, train out-path + job-cap 429, quiet-hit gate); 2k-step `train.py` smoke green on torch 2.15.
+  - CI workflow added mirroring the local gates (first GitHub run happens on push).
+- **Follow-ups / risks:**
+  - Next phase: Windows unpack package (build script + bootstrap + clean-unpack proof), including the LICENSE/pyproject decisions (F9).
+  - Owner: optionally revoke the pre-rotation access token and enable GitHub secret scanning (F1) — repo settings, not code.
