@@ -1,0 +1,174 @@
+# MLBattles — Sprint Roadmap
+
+_Last reviewed against the code: 2026-12-15. Supersedes the sprint numbering in `architecture.md` §5 where they conflict._
+
+## 0. What this project is (reframed)
+
+**MLBattles is an ML battle arena that is streamable — streaming is optional and enhances it.**
+
+| Layer | Role | Required? |
+|---|---|---|
+| Core arena: fighter physics + heuristic/PPO brains + Gymnasium env | The actual game. Runs in a window or fully headless. | ✅ Always |
+| Training: PPO vs heuristic/self-play, style weights (aggression/evasion/defense) shape rewards | How a fighter gets *its* personality/skill | ✅ Always |
+| Persistence: fighters, matches, W/L, ELO, points ledger | Progression across sessions | ✅ Core (local SQLite) |
+| Twitch chat adapter (`!join`, `!spawn`, …) + OBS capture of the same window | Social/spectator layer for streamed play | ❌ Optional enhancer |
+| FastAPI dashboard + donation webhooks (Ko-fi/Streamlabs) | Monetization / web creator tools | ❌ Last |
+
+Core loop (no stream): **create fighter → train → battle → result/ELO → adjust weights → retrain.**
+
+Architectural rule following from this: a feature is *done* when it works via the
+local CLI/headless simulator. Chat commands and web endpoints are thin adapters
+over the same services (`factory`, `queue_manager`, `database`); they never contain
+game rules. Today `bot.py` roughly does this — keep it that way.
+
+## 1. Audit: architecture.md vs. reality
+
+### What exists and works (prototype-quality)
+
+- `fighter.py` — `EngineFighter`: HP/attack/defense/speed from factory stats, gravity/friction,
+  move/jump/attack/block/air-dash, two-phase combat (`apply_movement_and_defense` → `resolve_combat`), heuristic brain.
+- `arena_env.py` — `SyndicateArenaEnv`: Gymnasium wrapper, 7 actions, 14-dim obs, damage-based reward shaping, KO/timeout termination. **This is the canonical env.**
+- `simulate_match.py` — production loop skeleton: standby screen → pull 2 from queue → fight → KO → repeat. Heuristic vs heuristic.
+- `queue_manager.py` — thread-friendly FIFO lobby, `!join`/`!leave` backing store.
+- `factory.py` — derives fighter stats from user points (sqrt attack / log defense scaling) + premium palette.
+- `database.py` + `server.py` — SQLite `users` table; `POST /api/v1/users/register`, `POST /api/v1/webhooks/donations` (premium + 5000 pts).
+- `bot.py` — twitchio v3 bot: `!balance`, `!gamble` (coin flip), `!spawn`, `!join`, `!leave`, `!mockpush`; launches the arena loop on a daemon thread.
+
+### Gaps & conflicts (why Sprint 0 comes first)
+
+1. **Two engines, two observation spaces.** `engine.py` (`MidnightEngine`, 1280×720, 12-dim obs,
+   hit = console print, no HP) is used by `gym_env.py`/`train.py`/`enjoy.py`/`test_sprint1.py`,
+   while `fighter.py` (800×400, 14-dim obs via `arena_env.py`) is used by the live arena.
+   The committed `trained_models/syndicate_agent_v1.zip` was trained on the *old* 5-action/12-obs
+   env and **cannot be loaded into the current arena**. `train.py`/`enjoy.py` must be repointed at `arena_env.py` or retired.
+2. **Production arena never loads a trained model.** `simulate_match.py` is heuristic-vs-heuristic only.
+   There is no policy loader / brain-selection (heuristic | PPO path) anywhere in the live path.
+3. **DB is 1 of 5 planned tables.** `database.py:init_db` creates only `users` (and without `created_at`).
+   No `fighters` (chassis/gem/weights/model path/ELO), `matches`, `wagers`, or `ledger_transactions`.
+   Fighter "style weights" from the blueprint were never implemented — stats come only from points/premium in `factory.py`.
+4. **`!register` in the bot is a stub** (`bot.py`: body is `pass`), yet `!balance`/`!spawn`/`!join` all require
+   registration. Registration currently only works via the FastAPI endpoint — the chat-first flow is broken.
+5. **`!gamble` is a 50/50 coin flip** unrelated to any match (`bot.py`). Match wagering (blueprint Sprint 5.2) not built.
+6. **No match results are recorded or returned.** `simulate_match.py` prints the winner and discards everything
+   (no duration/damage log, no W/L, no payout hook). This blocks ELO, leaderboards, and wagering.
+7. **No match timeout in the live loop** (the Gym env truncates at 2000 frames; the arena loop does not) — a stalled pair can block the queue forever.
+8. **Secrets committed to git.** Twitch OAuth/refresh tokens and client secret are hardcoded in `bot.py`
+   and `.tio.tokens.json` is tracked. **Rotate them; treat as compromised.** (Moved to env vars in Sprint 0.)
+9. **Repo hygiene:** unrelated `bootlegpokemon.py` + `save.json` in root; `requirements.txt` is UTF-16
+   (PowerShell `>` redirect) with 42 pinned transitive deps; `__pycache__/*.pyc` tracked; `venv/` present in tree;
+   no `tests/`, no `.env.example`, no real automated tests (`test_sprint1.py` is a manual Pygame demo).
+
+## 2. Sprint plan
+
+Order is dependency-driven: unify → solo core loop → persistence → runner → visuals → stream adapter → chaos/automation.
+
+### Sprint 0 — Cleanup & unify the engine ✅ START HERE (~2–4 days, solo)
+
+Goal: *one engine, one trained model, runnable without Twitch, no secrets in git.*
+This is plumbing, not features — do not add gameplay in this sprint.
+
+- [ ] Rotate/revoke the Twitch tokens committed in `bot.py`/`.tio.tokens.json`; read all credentials from `.env` (`.env.example` committed, `.env` gitignored). Untrack `.tio.tokens.json`, `save.json`, `*.pyc`, `trained_models/*.zip` as appropriate.
+- [ ] Declare `fighter.py` + `arena_env.py` canonical. Retire `engine.py`/`gym_env.py`/`test_sprint1.py` to `archive/legacy-engine/` (or delete after confirming nothing imports them).
+- [ ] Repoint `train.py`/`enjoy.py` at `SyndicateArenaEnv`; train a fresh PPO model; verify it loads and acts in the arena (7 actions / 14 obs).
+- [ ] Add brain selection to the arena loop: each fighter gets `brain = heuristic | PPO(path)`; default heuristic for local dev, PPO for trained fighters. No more heuristic-vs-heuristic-only production path.
+- [ ] Fix `!register` in `bot.py` (insert user row; idempotent like the API endpoint).
+- [ ] Move `bootlegpokemon.py` → `archive/bootlegpokemon/`, one-off scripts (`simulate_donation.py`) → `scripts/`.
+- [ ] `requirements.txt` → UTF-8, direct deps only (`pygame-ce`, `stable-baselines3`, `gymnasium`, `numpy`, `fastapi`, `uvicorn`, `twitchio`, `requests`); add `.gitignore` entries (`venv/`, `.env`, `*.db`, models).
+
+**Exit criteria:** `python scripts/...` (or package CLI) runs a headless PPO-vs-heuristic match to KO with no Twitch, no server, no display; `git log -p | grep oauth` shows nothing new; `grep -r "oauth:" --include="*.py" .` is empty.
+
+### Sprint 1 — Core loop, solo (the game itself) — next
+
+Goal: *a complete create→train→battle loop that a single player can run locally, end to end.*
+
+- [ ] `fighters` table (per blueprint: name, chassis, style weights aggression/evasion/defense, model path, W/L, ELO, status) + `factory.create_fighter()` / `get_fighter_profile(id)` replacing points-derived-only stats (points become a *modifier*, not the identity).
+- [ ] Style weights actually affect training: `arena_env` accepts a fighter config and shapes rewards from its weights (e.g. aggression ↑ rewards damage dealt & proximity, evasion ↑ rewards damage avoided & distance-keeping). Two weights profiles must produce measurably different win rates/behaviour.
+- [ ] Battle entrypoint independent of Twitch/queue: e.g. `battle --p1 heuristic --p2 ppo:models/x.zip [--headless] [--max-frames N]`, returning a structured result (`winner_id, duration_s, damage_dealt/taken, frames`)instead of printing and discarding it.
+- [ ] Match timeout + draw handling in the live loop (mirror the Gym env's 2000-frame truncation).
+- [ ] Local CLI players: create/list fighters from the terminal without any DB user/Twitch ID (local owner ids are fine).
+
+**Exit criteria:** from a clean checkout, create 2 fighters with opposite weight profiles, train each briefly, run 10 headless matches, and show a results table with different outcomes. No Twitch/server/display required.
+
+### Sprint 2 — Persistence, progression & match wagering (services first)
+
+Goal: *results stick, rankings mean something, points are auditable — then chat can expose it.*
+
+- [ ] Tables: `matches`, `wagers`, `ledger_transactions` (+ indexes/FKs per blueprint schema, trimmed to what's used). All point mutations go through a ledger-writing service function (no ad-hoc `UPDATE users SET points_balance` scattered in `bot.py`).
+- [ ] On match end: write match row, update fighters W/L + ELO (atomic-ish, single writer), return result object to caller.
+- [ ] Replace coin-flip `!gamble` with wager-on-match: bet on fighter A/B before/at match start, escrow points, pay out parimutuel-style (or fixed odds from blueprint) at KO via the ledger. Refund on draw/timeout errors.
+- [ ] Service-level `leaderboard()` / `fighter_stats()` functions; expose via CLI first, chat commands in Sprint 5.
+- [ ] Daily/periodic free points grant (so broke players aren't locked out) — config constant, tested.
+
+**Exit criteria:** simulate 20 matches headless with bets placed; balances reconcile against the ledger; ELO moves and new fighters start at 1000 and don't get stomped by veterans in queue pairing (pair by closest ELO within the lobby, fallback FIFO).
+
+### Sprint 3 — Match runner productization
+
+Goal: *the arena loop is a reliable service any adapter can drive: CLI, bot, or tests.*
+
+- [ ] Extract loop from `simulate_match.py` into a `MatchRunner` with explicit states `STANDBY → VS_SPLASH → LIVE → KO → RESULT`, emitting events/callbacks (`on_match_start`, `on_match_end(result)`) instead of printing.
+- [ ] Queue integration: runner pulls next pair from `ArenaQueueManager`, handles <2 players (standby/demo mode vs heuristic filler — promoter choice, config-flagged), and never blocks the chat thread (keep Pygame off the asyncio loop; the current daemon-thread approach in `bot.py` is acceptable short-term, document it).
+- [ ] Speed controls: `--speedup N` (run N sim frames per render frame) for fast-forward testing/training demos; this is also the headless-batch mode used by evaluation.
+- [ ] Crash-safety: exception in a match → log, reset to standby, continue queue (no silent thread death).
+
+**Exit criteria:** kill/restart the runner mid-match; queue recovers and next match starts without manual intervention. Match-end callback writes the Sprint 2 records in a test without any UI.
+
+### Sprint 4 — Watchability (visuals & HUD)
+
+Goal: *a solo player (or an OBS capture) can follow a fight without reading logs.*
+Note: this sprint serves solo play first; streaming benefits for free.
+
+- [ ] Real HUD: health bars (not just text names), timer, fighter names + style chips, "K.O.!" banner, crowd/spectator placeholders.
+- [ ] Hit feedback: flash/particles/slight screen-shake on landed hits; differentiate block (grey) visually beyond fill colour; show attack hitboxes only in a debug flag.
+- [ ] Arena dressing: floor/backdrop parallax-lite (static gradient + grid is fine), keep 60 FPS on a low-end laptop.
+- [ ] Optional sprite swap path: `EngineFighter` colour-rect remains the fallback; palette from factory (`STANDARD_NEON`/`GOLDEN_CYBER`/future chassis colours) drives fighter tint.
+
+**Exit criteria:** record a 30s clip; a viewer with zero context can tell who's winning and when the KO happened.
+
+### Sprint 5 — Stream adapter (optional enhancer)
+
+Goal: *Twitch chat drives the Sprint 1–3 services; removing Twitch removes nothing else.*
+
+- [ ] `bot.py` cleanup: credentials from env (Sprint 0), commands become thin wrappers: `!register` (fixed in Sprint 0), `!spawn`/create + list fighters, `!join`/`!leave` (exist), `!balance` (exist), `!stats <name>`, `!leaderboard`, `!bet <fighter> <amount>` wired to Sprint 2 wagering.
+- [ ] OBS guidance: the Pygame window *is* the source (window capture); optional browser overlay from FastAPI showing queue/odds/health later — only if window capture proves insufficient.
+- [ ] Mock/offline mode: `!mockpush` stays for solo testing; bot must be fully optional (arena + CLI run identically with bot.py closed).
+- [ ] Donation webhook last & hardened: verify provider signature/secret where available, idempotency key on `external_reference_id`, never parse amounts/trust from chat text alone. Move from `server.py` prototype to this only when real donations are intended.
+
+**Exit criteria:** stream a full session (register → spawn → join → bet → fight → payout → leaderboard) with chat only; then repeat the identical session with the bot closed using the CLI. Both work.
+
+### Sprint 6 — Chaos, social & automation (backlog, pick by demand)
+
+- Mid-match chat interventions (spend points/bits: heal pack, hazard, stage laser) — hooks into `MatchRunner` events.
+- Boss mode: chat-spawned grunts vs one overpowered trained boss (reuse fighter/env with scaled stats).
+- Fighter creator web UI on FastAPI (sliders for style weights, chassis/gem pickers) — the blueprint's dashboard; only after CLI creation is proven.
+- Self-play league training + ONNX export for fast inference; dedicated/cloud rig for 24/7 unattended runs (blueprint Sprint 8) — only with a stability track record locally.
+
+## 3. Target repo layout (after Sprint 0/1 migration, incremental — no big-bang rewrite)
+
+```
+mlbattles/
+  README.md                  # what it is, solo-first, how to run
+  architecture.md            # original blueprint (historical)
+  docs/ROADMAP.md            # this file
+  requirements.txt           # UTF-8, direct deps only
+  .env.example               # TWITCH_* placeholders (never real values)
+  src/mlbattles/
+    arena/    fighter.py  arena_env.py  heuristic.py (extracted from fighter)
+    training/ train.py  evaluate.py
+    services/ database.py  factory.py  queue_manager.py  match_runner.py  wagering.py
+    adapters/ twitch_bot.py  api_server.py
+  scripts/    battle.py  train.py  simulate_donation.py  (thin CLIs over src/)
+  tests/      test_foundation.py  test_match_runner.py  test_wagering.py
+  trained_models/            # gitignored *.zip (local artifacts)
+  archive/    legacy-engine/  bootlegpokemon/
+```
+
+Migration rule: move one module at a time, fix its imports the same commit, keep `python -m compileall` green. Flat prototype files stay runnable until their replacement exists.
+
+## 4. Definition of done (every sprint)
+
+Full process (branch → implement → test → commit → push → worklog) lives in `AGENTS.md`; `docs/WORKLOG.md` records the *why* per sprint.
+
+1. Works headless/solo first (CLI or test), then adapter (chat/API) second.
+2. Automated check: at least one `pytest` test or headless smoke command per new service behaviour (replacing manual Pygame demos).
+3. No new secrets, no new tracked artifacts (DB/models/pyc) in git.
+4. `docs/ROADMAP.md` checklist updated in the same change; WORKLOG entry added at sprint end.

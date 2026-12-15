@@ -1,2 +1,34 @@
+# Secrets — never commit (see .env.example; .env.example itself IS committed)
+.env
+.env.*
+!.env.example
+.tio.tokens.json
+
+# Python / venv / tooling
 __pycache__/
-project_data.db
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local data & model artifacts (regenerable / large)
+*.db
+*.db-journal
+*.sqlite3
+trained_models/*.zip
+trained_models/*.onnx
+runs/
+*.log
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

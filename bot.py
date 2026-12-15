@@ -3,27 +3,46 @@ from twitchio import eventsub  # <-- New required module for v3.x chat tracking
 import sqlite3
 import random
 from factory import spawn_fighter_profile
-from database import get_db_connection
+from database import get_db_connection, init_db
 from queue_manager import arena_queue
+import os
 import threading  # <-- Add this at the top of bot.py if not there
+
+def _load_dotenv(path=".env"):
+    """Minimal .env loader (KEY=VALUE per line) so no extra dependency is needed."""
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+def _require_env(name):
+    _load_dotenv()
+    val = os.getenv(name)
+    if not val or val == "REPLACE_ME":
+        raise RuntimeError(f"Missing required env var {name!r}. Copy .env.example to .env and fill it in (never commit .env).")
+    return val
 from simulate_match import run_production_arena_loop # <-- Import your pygame function
 
 class MidnightBot(commands.Bot):
 
     def __init__(self):
-        # We define our credential strings
-        self.oauth_token = 'oauth:bku50b3j458uomx6sde4ip5bs8kkqo'
-        self.refresh_token = '0l36yugwjl0emuxhgoe89pb6e8z4jlt0y9c87la2mkwwt65pdl'
+        init_db()
+        # Credentials come from .env / environment — never hard-code them (see .env.example)
+        self.oauth_token = _require_env("TWITCH_OAUTH_TOKEN")
+        self.refresh_token = _require_env("TWITCH_REFRESH_TOKEN")
         
         # OWNER_ID must be the numeric ID of your main stream account (westwavegem)
         # BOT_ID is the numeric ID of the bot account sending the messages
         # If your main account IS the bot account, these two numbers will be identical!
-        self.streamer_id = '1504249464' 
-        self.bot_account_id = '1504249464'
+        self.streamer_id = _require_env("TWITCH_STREAMER_ID")
+        self.bot_account_id = os.getenv("TWITCH_BOT_ID") or self.streamer_id
 
         super().__init__(
-            client_id='xh1moj0yo0qlodyvxy7qa1d9bfry5t',       
-            client_secret='653f6cn9uvpddkmf8oqfde7gb6fc6z', 
+            client_id=_require_env('TWITCH_CLIENT_ID'),
+            client_secret=_require_env('TWITCH_CLIENT_SECRET'),
             bot_id=self.bot_account_id, 
             prefix='!'
         )
@@ -69,8 +88,20 @@ class SyndicateCommands(commands.Component):
 
     @commands.command(name='register')
     async def register_command(self, ctx: commands.Context):
-        # ... Keep your existing register command code here ...
-        pass
+        """Command: !register - Create a profile (500 starting points). Idempotent."""
+        twitch_id = str(ctx.chatter.id)
+        username = ctx.chatter.name
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("INSERT OR IGNORE INTO users (user_id, username) VALUES (?, ?)", (twitch_id, username))
+            conn.commit()
+            if cur.rowcount:
+                await ctx.reply(f"✅ @{username} registered! You start with 500 points. Type !join to enter the queue.")
+            else:
+                await ctx.reply(f"👋 @{username}, you're already registered. Type !balance to check your points.")
+        finally:
+            conn.close()
 
     @commands.command(name='balance')
     async def balance_command(self, ctx: commands.Context):

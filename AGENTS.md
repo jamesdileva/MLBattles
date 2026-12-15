@@ -1,0 +1,144 @@
+# AGENTS.md — how to work in this repo
+
+Instructions for any AI agent (and humans acting as one) contributing to MLBattles.
+Read `README.md` (what/why) and `docs/ROADMAP.md` (sprints) before writing code.
+
+## What this project is
+
+**MLBattles (Midnight Syndicate) is an ML battle arena that is streamable.
+Streaming is optional and enhances it — it is not the core.**
+
+Core loop, single-player, no Twitch/server/display needed:
+`create fighter → train (PPO) → battle (window or headless) → results/ELO → adjust style weights → retrain`
+
+Twitch chat (`bot.py`), the FastAPI server (`server.py`), OBS, and donation
+webhooks are **adapters / enhancers** over the same core services. They must
+never contain game rules, and removing them must never break the core.
+
+## Golden rules (non-negotiable)
+
+1. **Solo/headless first.** Every feature must work via CLI or a headless test
+   before it gets a chat command or HTTP endpoint.
+2. **One canonical engine.** `fighter.py` (`EngineFighter`) + `arena_env.py`
+   (`SyndicateArenaEnv`, 7 actions, 14-dim obs) are canonical.
+   `engine.py` / `gym_env.py` / `test_sprint1.py` are legacy (Sprint 0 retires
+   them) — do not build on them, do not train on them.
+3. **No secrets in code or git.** Credentials come from `.env` / environment
+   variables only (see `.env.example`). Never commit `.env`, `.tio.tokens.json`,
+   tokens, or client secrets. If you find one committed: stop, tell the user to
+   rotate/revoke it, and move it to env — do not just delete the line.
+4. **No artifacts in git.** Never commit `venv/`, `*.db`, `trained_models/*.zip`,
+   `__pycache__/`, `*.pyc`, logs, or checkpoints. `.gitignore` enforces this;
+   if something is already tracked, `git rm --cached` it.
+5. **No big-bang rewrites.** Move/refactor one module per commit, keep imports
+   working (`python -m py_compile <touched files>` green), follow the
+   incremental layout in `docs/ROADMAP.md` §3.
+6. **ASCII-safe logging on hot paths.** Emoji `print()`s crash headless runs on
+   Windows cp1252 consoles (`fighter.py` hit/block/dash prints) and spam training
+   logs. Prefer `logging` without emoji in library code; UI text may use emoji.
+   Known issue, fix opportunistically in Sprint 0.
+
+## Code map (current, flat prototype → target package)
+
+| File | Role | Sprint target |
+|---|---|---|
+| `fighter.py` | `EngineFighter`: physics, combat, heuristic brain — **canonical** | `arena/fighter.py` (+ extract heuristic) |
+| `arena_env.py` | `SyndicateArenaEnv` Gymnasium env — **canonical** | `arena/arena_env.py` |
+| `engine.py`, `gym_env.py`, `test_sprint1.py` | Legacy Sprint-1 engine (12-dim obs, no HP) | `archive/legacy-engine/` |
+| `train.py`, `enjoy.py` | PPO train/eval — ⚠️ still point at legacy `gym_env` | Repoint at `arena_env` (Sprint 0) |
+| `database.py` | SQLite connection + `users` table only | `services/database.py` (+ fighters/matches/wagers/ledger, Sprint 1–2) |
+| `factory.py` | Points/premium → fighter stats dict | `services/factory.py` (+ persisted fighter profiles) |
+| `queue_manager.py` | FIFO lobby `arena_queue` | `services/queue_manager.py` |
+| `simulate_match.py` | Arena loop prototype (heuristic-only, no result/persistence) | `services/match_runner.py` (Sprint 3) |
+| `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread | `adapters/twitch_bot.py` (Sprint 5) |
+| `server.py` | FastAPI: register + donation webhook prototype | `adapters/api_server.py` (harden Sprint 5) |
+| `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
+| `scripts/get_twitch_token.py` | Local OAuth helper: auth-code flow → fresh token pair in `.env` | stays in `scripts/` |
+| `archive/bootlegpokemon/` | Unrelated finished mini-game + its save — **do not touch** | stays archived |
+
+## Sprint workflow (every sprint, no exceptions)
+
+`git log` records **what** changed. `docs/WORKLOG.md` records **why**.
+Both are required; neither substitutes for the other.
+
+1. **Plan** — Pick the sprint from `docs/ROADMAP.md`. State its goal and exit
+   criteria (from the roadmap) in one line to the user before coding.
+2. **Scope** — List the exact tasks in/out of scope. Out-of-scope items become
+   roadmap backlog, not drive-by edits. If scope grows, stop and re-plan.
+3. **Branch** — `git checkout -b sprint-N-<slug>` from up-to-date `main`.
+   One sprint = one branch = one eventual merge/push.
+4. **Implement** — Small commits per task (see commit rules below). Keep
+   `python -m py_compile` green at every commit. Update `docs/ROADMAP.md`
+   checklists in the same commit series.
+5. **Test** — Before committing:
+   - `python -m py_compile` on all touched files.
+   - Headless smoke (no display): `$env:SDL_VIDEODRIVER="dummy"; $env:PYTHONIOENCODING="utf-8"` then run the arena env / CLI for at least one terminated episode.
+   - New behaviour gets a test in `tests/` (pytest) — Sprint 0 bootstraps
+     `tests/`; manual Pygame clicking does not count as a test.
+   - Record the exact commands + outcomes in the worklog entry.
+6. **Worklog** — Add ONE entry to `docs/WORKLOG.md` (template below) in the
+   sprint's final commit. Decisions and rejected alternatives belong here,
+   not in commit messages or code comments.
+7. **Commit** — Stage only intended files (`git status` + `git diff` first).
+   Never commit secrets/artifacts (Golden rule 3–4). Message style below.
+8. **Push** — Push the sprint branch, open/merge per repo convention, keep
+   `main` green. Do not force-push or amend pushed commits. If a hook rejects
+   a commit, fix and make a new commit — never amend the failed one.
+
+### Commit message style
+
+```
+Sprint N: <imperative summary of what>
+
+- bullet: what changed (file-level, terse)
+- bullet: any behaviour change a reader must know
+```
+
+Examples from history: `Sprint 1 complete, custom python environment...` —
+keep the `Sprint N:` prefix, drop the essay.
+
+### WORKLOG entry template
+
+```markdown
+## YYYY-MM-DD — Sprint N: <title> (<branch>, commits <short-shas>)
+- **Goal:** one line (link roadmap exit criteria)
+- **Why / decisions:** the reasoning, trade-offs, alternatives rejected
+- **Verification:** exact commands run + result
+- **Follow-ups / risks:** deferred items, known bugs found
+```
+
+Keep entries factual and short. If a decision is later reversed, add a new
+entry — never rewrite history in the worklog.
+
+## Environment & commands (Windows / PowerShell)
+
+```powershell
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt        # direct deps only, UTF-8
+
+# Headless smoke (no window, UTF-8 logs — see Golden rule 6)
+$env:SDL_VIDEODRIVER="dummy"; $env:PYTHONIOENCODING="utf-8"
+.\venv\Scripts\python.exe -c "from arena_env import SyndicateArenaEnv; e=SyndicateArenaEnv(render_mode='headless'); e.reset(seed=0); print(e.action_space, e.observation_space)"
+
+python simulate_match.py               # arena window (prototype)
+python train.py                        # ⚠️ legacy env until Sprint 0 repoints it
+uvicorn server:app --reload            # optional API, localhost:8000
+```
+
+Config: copy `.env.example` → `.env` and fill `TWITCH_*` values locally.
+`.env` is gitignored; `.env.example` (placeholders only) is committed.
+
+## Definition of done (per task and per sprint)
+
+- [ ] Works headless/solo, then adapter (chat/API) second
+- [ ] Compiles; headless smoke/test passes and is recorded in WORKLOG
+- [ ] No secrets or artifacts added to git
+- [ ] `docs/ROADMAP.md` checklist updated; WORKLOG entry written (sprint end)
+- [ ] Committed on the sprint branch with `Sprint N:` message; pushed
+
+## Not yet in place (do not assume — Sprint 0/1 will add)
+
+- `pyproject.toml` / packaged `src/mlbattles/` layout (flat files until then)
+- Real `tests/` suite (only manual `test_sprint1.py` demo exists today)
+- CI (GitHub Actions) — add in Sprint 0 once the headless smoke is green without UTF-8/emojii workarounds
+- `LICENSE` — decide before any public release/open-source push
