@@ -15,7 +15,9 @@ venv/
 .coverage
 htmlcov/
 build/
+build-exe/
 dist/
+dist-exe/
 *.egg-info/
 
 # Local data & model artifacts (regenerable / large)

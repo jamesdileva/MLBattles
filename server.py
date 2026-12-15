@@ -155,10 +155,14 @@ _training_lock = threading.Lock()
 def _run_training_job(job):
     job["status"] = "running"
     try:
+        # Frozen (PyInstaller exe): sys.executable is MLBattles.exe, whose launcher
+        # routes a leading "train.py" argument to train.main(); cwd must be the
+        # app folder (where the DB lives), not the bundle's _internal dir.
+        cwd = os.getcwd() if getattr(sys, "frozen", False) else str(Path(__file__).resolve().parent)
         result = subprocess.run(
             [sys.executable, "train.py", "--fighter", job["fighter_id"],
              "--timesteps", str(job["timesteps"]), "--out", job["out"]],
-            cwd=str(Path(__file__).resolve().parent),
+            cwd=cwd,
             capture_output=True, text=True,
         )
         if result.returncode != 0:
