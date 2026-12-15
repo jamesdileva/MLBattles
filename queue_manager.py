@@ -39,7 +39,7 @@ class ArenaQueueManager:
 
     def get_status_string(self) -> str:
         """Returns a snapshot of the current line for logging/chat."""
-        return f"👥 Active Queue Size: {len(self.lobby)} fighters waiting."
+        return f"Active Queue Size: {len(self.lobby)} fighters waiting."
 
 # Global instance to be imported by bot.py
 arena_queue = ArenaQueueManager()

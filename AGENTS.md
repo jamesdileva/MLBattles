@@ -35,8 +35,9 @@ never contain game rules, and removing them must never break the core.
    incremental layout in `docs/ROADMAP.md` §3.
 6. **ASCII-safe logging on hot paths.** Emoji `print()`s crash headless runs on
    Windows cp1252 consoles (`fighter.py` hit/block/dash prints) and spam training
-   logs. Prefer `logging` without emoji in library code; UI text may use emoji.
-   Known issue, fix opportunistically in Sprint 0.
+   logs. Prefer `logging` without emoji in library code; UI/chat text may use
+   emoji. (Sprint 0 stripped emoji from `print()` paths in canonical modules;
+   keep new log/print lines ASCII.)
 
 ## Code map (current, flat prototype → target package)
 
@@ -44,12 +45,12 @@ never contain game rules, and removing them must never break the core.
 |---|---|---|
 | `fighter.py` | `EngineFighter`: physics, combat, heuristic brain — **canonical** | `arena/fighter.py` (+ extract heuristic) |
 | `arena_env.py` | `SyndicateArenaEnv` Gymnasium env — **canonical** | `arena/arena_env.py` |
-| `engine.py`, `gym_env.py`, `test_sprint1.py` | Legacy Sprint-1 engine (12-dim obs, no HP) | `archive/legacy-engine/` |
-| `train.py`, `enjoy.py` | PPO train/eval — ⚠️ still point at legacy `gym_env` | Repoint at `arena_env` (Sprint 0) |
+| `archive/legacy-engine/` (`engine.py`, `gym_env.py`, `test_sprint1.py`) | Legacy Sprint-1 engine (12-dim obs, no HP) — retired, unmaintained | stays archived |
+| `train.py`, `enjoy.py` | PPO train/eval on `arena_env` (`--timesteps/--out`, `--headless`) | `training/` (Sprint 1+) |
 | `database.py` | SQLite connection + `users` table only | `services/database.py` (+ fighters/matches/wagers/ledger, Sprint 1–2) |
 | `factory.py` | Points/premium → fighter stats dict | `services/factory.py` (+ persisted fighter profiles) |
 | `queue_manager.py` | FIFO lobby `arena_queue` | `services/queue_manager.py` |
-| `simulate_match.py` | Arena loop prototype (heuristic-only, no result/persistence) | `services/match_runner.py` (Sprint 3) |
+| `simulate_match.py` | Arena loop prototype (brain selection heuristic\|PPO; no result/persistence yet) | `services/match_runner.py` (Sprint 3) |
 | `bot.py` | Twitch adapter (twitchio v3), launches arena on a thread | `adapters/twitch_bot.py` (Sprint 5) |
 | `server.py` | FastAPI: register + donation webhook prototype | `adapters/api_server.py` (harden Sprint 5) |
 | `scripts/simulate_donation.py` | Manual webhook tester | stays in `scripts/` |
@@ -65,8 +66,10 @@ Both are required; neither substitutes for the other.
    criteria (from the roadmap) in one line to the user before coding.
 2. **Scope** — List the exact tasks in/out of scope. Out-of-scope items become
    roadmap backlog, not drive-by edits. If scope grows, stop and re-plan.
-3. **Branch** — `git checkout -b sprint-N-<slug>` from up-to-date `main`.
-   One sprint = one branch = one eventual merge/push.
+3. **Branch** — default: `git checkout -b sprint-N-<slug>` from up-to-date `main`;
+   one sprint = one branch = one eventual merge/push. (Owner may direct small
+   solo sprints straight onto `main` instead — Sprint 0 was done this way —
+   in which case keep each commit independently compiling/green.)
 4. **Implement** — Small commits per task (see commit rules below). Keep
    `python -m py_compile` green at every commit. Update `docs/ROADMAP.md`
    checklists in the same commit series.
@@ -120,8 +123,11 @@ pip install -r requirements.txt        # direct deps only, UTF-8
 $env:SDL_VIDEODRIVER="dummy"; $env:PYTHONIOENCODING="utf-8"
 .\venv\Scripts\python.exe -c "from arena_env import SyndicateArenaEnv; e=SyndicateArenaEnv(render_mode='headless'); e.reset(seed=0); print(e.action_space, e.observation_space)"
 
-python simulate_match.py               # arena window (prototype)
-python train.py                        # ⚠️ legacy env until Sprint 0 repoints it
+python simulate_match.py               # arena window (prototype, heuristic brains)
+python simulate_match.py --p1 ppo:trained_models/syndicate_ppo_v1 --p2 heuristic
+python train.py                        # PPO on arena_env (50k steps default, ~1 min)
+python enjoy.py --headless --episodes 1
+python -m pytest tests/ -q             # headless smoke tests
 uvicorn server:app --reload            # optional API, localhost:8000
 ```
 
@@ -139,6 +145,5 @@ Config: copy `.env.example` → `.env` and fill `TWITCH_*` values locally.
 ## Not yet in place (do not assume — Sprint 0/1 will add)
 
 - `pyproject.toml` / packaged `src/mlbattles/` layout (flat files until then)
-- Real `tests/` suite (only manual `test_sprint1.py` demo exists today)
-- CI (GitHub Actions) — add in Sprint 0 once the headless smoke is green without UTF-8/emojii workarounds
+- CI (GitHub Actions) — add once desired (headless `pytest` + compile smoke are CI-ready: dummy SDL, no display/network/secrets needed)
 - `LICENSE` — decide before any public release/open-source push

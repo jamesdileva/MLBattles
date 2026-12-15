@@ -67,13 +67,15 @@ Order is dependency-driven: unify → solo core loop → persistence → runner 
 Goal: *one engine, one trained model, runnable without Twitch, no secrets in git.*
 This is plumbing, not features — do not add gameplay in this sprint.
 
-- [ ] Rotate/revoke the Twitch tokens committed in `bot.py`/`.tio.tokens.json`; read all credentials from `.env` (`.env.example` committed, `.env` gitignored). Untrack `.tio.tokens.json`, `save.json`, `*.pyc`, `trained_models/*.zip` as appropriate.
-- [ ] Declare `fighter.py` + `arena_env.py` canonical. Retire `engine.py`/`gym_env.py`/`test_sprint1.py` to `archive/legacy-engine/` (or delete after confirming nothing imports them).
-- [ ] Repoint `train.py`/`enjoy.py` at `SyndicateArenaEnv`; train a fresh PPO model; verify it loads and acts in the arena (7 actions / 14 obs).
-- [ ] Add brain selection to the arena loop: each fighter gets `brain = heuristic | PPO(path)`; default heuristic for local dev, PPO for trained fighters. No more heuristic-vs-heuristic-only production path.
-- [ ] Fix `!register` in `bot.py` (insert user row; idempotent like the API endpoint).
-- [ ] Move `bootlegpokemon.py` → `archive/bootlegpokemon/`, one-off scripts (`simulate_donation.py`) → `scripts/`.
-- [ ] `requirements.txt` → UTF-8, direct deps only (`pygame-ce`, `stable-baselines3`, `gymnasium`, `numpy`, `fastapi`, `uvicorn`, `twitchio`, `requests`); add `.gitignore` entries (`venv/`, `.env`, `*.db`, models).
+- [x] Rotate/revoke the Twitch tokens committed in `bot.py`/`.tio.tokens.json`; read all credentials from `.env` (`.env.example` committed, `.env` gitignored). Untrack `.tio.tokens.json`, `save.json`, `*.pyc`, `trained_models/*.zip` as appropriate. *(Done in the pre-Sprint-0 cleanup batch; owner reset the secret and minted a fresh pair via `scripts/get_twitch_token.py`.)*
+- [x] Declare `fighter.py` + `arena_env.py` canonical. Retire `engine.py`/`gym_env.py`/`test_sprint1.py` to `archive/legacy-engine/`.
+- [x] Repoint `train.py`/`enjoy.py` at `SyndicateArenaEnv`; train a fresh PPO model (`trained_models/syndicate_ppo_v1.zip`, gitignored); verified it loads and acts in the arena (7 actions / 14 obs). At 50k steps it still loses to the heuristic gatekeeper — strength is Sprint 1 work.
+- [x] Add brain selection to the arena loop: `brain_for_profile()` / `--p1|--p2 heuristic|ppo:<path>` in `simulate_match.py`, profile fields `brain`/`brain_model` in `factory.py`; missing/unloadable models fall back to heuristic. No more heuristic-vs-heuristic-only production path.
+- [x] Fix `!register` in `bot.py` (insert user row; idempotent like the API endpoint).
+- [x] Move `bootlegpokemon.py` → `archive/bootlegpokemon/`, one-off scripts (`simulate_donation.py`) → `scripts/`.
+- [x] `requirements.txt` → UTF-8, direct deps only (`pygame-ce`, `stable-baselines3`, `gymnasium`, `numpy`, `fastapi`, `uvicorn`, `twitchio`, `requests`, plus `pytest`); expanded `.gitignore` (`venv/`, `.env`, `*.db`, models, caches).
+- [x] ASCII-safe print paths: emoji stripped from `print()`/`set_caption` lines in canonical modules (chat/UI emoji in `ctx.reply` text retained). Headless runs no longer need the UTF-8 workaround for those paths.
+- [x] Bootstrap `tests/` (`test_arena_smoke.py`): terminated headless episode, heuristic/PPO brain actions, fallback behaviour, factory brain defaults.
 
 **Exit criteria:** `python scripts/...` (or package CLI) runs a headless PPO-vs-heuristic match to KO with no Twitch, no server, no display; `git log -p | grep oauth` shows nothing new; `grep -r "oauth:" --include="*.py" .` is empty.
 

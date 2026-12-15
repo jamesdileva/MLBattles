@@ -18,7 +18,7 @@ def spawn_fighter_profile(twitch_id: str):
     conn.close()
     
     if not user:
-        print(f"❌ Factory Error: User ID {twitch_id} not registered.")
+        print(f"Factory Error: User ID {twitch_id} not registered.")
         return None
         
     username, balance, is_premium = user
@@ -56,7 +56,10 @@ def spawn_fighter_profile(twitch_id: str):
         "defense": final_defense,
         "scale_multiplier": scale_mult,
         "color_palette": palette,
-        "ledger_balance": balance # Tracked for engine logging
+        "ledger_balance": balance, # Tracked for engine logging
+        # Brain selection consumed by simulate_match: heuristic (default) or PPO zip path.
+        "brain": "heuristic",
+        "brain_model": None,
     }
     
     return stats
@@ -64,10 +67,10 @@ def spawn_fighter_profile(twitch_id: str):
 if __name__ == "__main__":
     # Let's see how our formula handles your alt account's balance
     TEST_ID = "276684234" 
-    print(f"📦 Simulating Dynamic Factory Run for ID: {TEST_ID}...")
+    print(f"Simulating Dynamic Factory Run for ID: {TEST_ID}...")
     fighter_data = spawn_fighter_profile(TEST_ID)
     if fighter_data:
         print(f"Name: {fighter_data['fighter_name']}")
         print(f"Wallet Size: {fighter_data['ledger_balance']} pts")
-        print(f"⚔️ Attack: {fighter_data['attack_power']} (Base 12 + {fighter_data['attack_power'] - 12} Point Scaling)")
-        print(f"🛡️ Defense: {fighter_data['defense']} (Base 5 + {fighter_data['defense'] - 5} Point Scaling)")
+        print(f"Attack: {fighter_data['attack_power']} (Base 12 + {fighter_data['attack_power'] - 12} Point Scaling)")
+        print(f"Defense: {fighter_data['defense']} (Base 5 + {fighter_data['defense'] - 5} Point Scaling)")

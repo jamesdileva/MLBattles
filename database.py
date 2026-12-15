@@ -26,7 +26,7 @@ def init_db():
     
     conn.commit()
     conn.close()
-    print("✨ Local SQLite Database Initialized Successfully!")
+    print("Local SQLite Database Initialized Successfully!")
 
 if __name__ == "__main__":
     init_db()

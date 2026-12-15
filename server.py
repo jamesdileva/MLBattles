@@ -63,5 +63,5 @@ def receive_donation(payload: DonationWebhook):
     conn.commit()
     conn.close()
     
-    print(f"💰 SUCCESS: Processed ${payload.amount} donation from Twitch ID {payload.twitch_id}! Premium Unlocked.")
+    print(f"SUCCESS: Processed ${payload.amount} donation from Twitch ID {payload.twitch_id}! Premium Unlocked.")
     return {"status": "PROCESSED", "unlocked_premium": True, "bonus_points": 5000}

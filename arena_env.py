@@ -52,7 +52,7 @@ class SyndicateArenaEnv(gym.Env):
         if self.render_mode == "human" and self.screen is None:
             pygame.init()
             self.screen = pygame.display.set_mode((self.WIDTH, self.HEIGHT))
-            pygame.display.set_caption("🧠 ML Training Arena Pipeline")
+            pygame.display.set_caption("ML Training Arena Pipeline")
             self.clock = pygame.time.Clock()
             self.font = pygame.font.SysFont("Consolas", 12)
 

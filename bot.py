@@ -50,11 +50,11 @@ class MidnightBot(commands.Bot):
         """Runs asynchronously right before login to bind modern WebSockets."""
         # Register our operational access keys
         await self.add_token(self.oauth_token, self.refresh_token)
-        print("🔑 Tokens injected successfully into local memory.")
+        print("Tokens injected successfully into local memory.")
 
         # Register our chat command component cleanly
         await self.add_component(SyndicateCommands(self))
-        print("🛠️ Syndicate chat commands registered cleanly via component mapping.")
+        print("Syndicate chat commands registered cleanly via component mapping.")
 
         # Subscribe to the live EventSub chat stream
         chat_subscription = eventsub.ChatMessageSubscription(
@@ -62,18 +62,18 @@ class MidnightBot(commands.Bot):
             user_id=self.bot_account_id
         )
         await self.subscribe_websocket(payload=chat_subscription)
-        print(f"📡 WebSocket Subscription established for channel ID: {self.streamer_id}")
+        print(f"WebSocket Subscription established for channel ID: {self.streamer_id}")
 
     async def event_ready(self):
         """Triggered once the bot securely logs into Twitch servers."""
-        print("🤖 Syndicate Bot is active | Securely connected to Twitch Gateway!")
+        print("Syndicate Bot is active | Securely connected to Twitch Gateway!")
 
     async def event_message(self, payload: eventsub.ChatMessage):
         """Intercepts chat messages and processes potential commands."""
         if payload.chatter.id == self.bot_account_id:
             return
             
-        print(f"💬 Chat Heard: {payload.chatter.name}: {payload.text}")
+        print(f"Chat Heard: {payload.chatter.name}: {payload.text}")
         
         ctx = self.get_context(payload)
         await self.invoke(ctx)
@@ -208,7 +208,7 @@ class SyndicateCommands(commands.Component):
             f"HP: {fighter_stats['hp']} | Style: {fighter_stats['color_palette']}"
         )
         
-        print(f"🚀 ENGINE DISPATCH: Loaded combat parameters for {username}: {fighter_stats}")
+        print(f"ENGINE DISPATCH: Loaded combat parameters for {username}: {fighter_stats}")
         # NOTE: This fighter_stats dictionary is exactly what we will hand off to Pygame!
     
     @commands.command(name='join')
@@ -232,7 +232,7 @@ class SyndicateCommands(commands.Component):
         
         if success:
             await ctx.reply(f"⚔️ @{username} entered the arena queue! {message}")
-            print(f"📥 QUEUE MUTATION: {username} ({twitch_id}) added. {arena_queue.get_status_string()}")
+            print(f"QUEUE MUTATION: {username} ({twitch_id}) added. {arena_queue.get_status_string()}")
         else:
             await ctx.reply(f"⚠️ @{username}, {message}")
 
@@ -245,7 +245,7 @@ class SyndicateCommands(commands.Component):
         removed = arena_queue.remove_from_queue(twitch_id)
         if removed:
             await ctx.reply(f"🚪 @{username} stepped out of the matchmaking queue.")
-            print(f"📤 QUEUE MUTATION: {username} removed. {arena_queue.get_status_string()}")
+            print(f"QUEUE MUTATION: {username} removed. {arena_queue.get_status_string()}")
         else:
             await ctx.reply(f"⚠️ @{username}, you aren't currently waiting in the queue.")
 
@@ -266,7 +266,7 @@ class SyndicateCommands(commands.Component):
         success, message = arena_queue.add_to_queue("999999999")
         if success:
             await ctx.reply("🤖 [MOCK] Injected 'Dummy_Grunt' into the arena match queue line.")
-            print(f"📥 MOCK MUTATION: Dummy_Grunt added. {arena_queue.get_status_string()}")
+            print(f"MOCK MUTATION: Dummy_Grunt added. {arena_queue.get_status_string()}")
 
 if __name__ == "__main__":
     bot = MidnightBot()
@@ -275,7 +275,7 @@ if __name__ == "__main__":
     # This forces Pygame and TwitchIO to share the exact same memory space!
     pygame_thread = threading.Thread(target=run_production_arena_loop, daemon=True)
     pygame_thread.start()
-    print("🖥️ Pygame Engine Thread launched safely alongside TwitchIO Gateway.")
+    print("Pygame Engine Thread launched safely alongside TwitchIO Gateway.")
     
     # Run the bot normally
     bot.run()

@@ -35,3 +35,22 @@ Entry template:
   - ✅ **Token rotation completed (2026-12-15):** owner reset the client secret in the Dev Console, restored the app's own client ID in `.env` (a generator-issued pair under the shared `gp762…` client was detected and discarded — wrong client/scopes for twitchio v3), and minted a fresh pair via the new local helper `scripts/get_twitch_token.py --manual` (authorization-code flow, `http://localhost:3000`, manual code paste — chosen over twitchtokengenerator.com so the new secret never leaves this machine). Validated: `login=westwavegem`, scopes `channel:bot, user:bot, user:read:chat, user:write:chat`, and `MidnightBot.add_token()` via `bot.py`'s env config returns the correct `user_id`. Note the manual run was needed after a state-mismatch abort from a stray callback request; the helper's server mode now ignores non-code requests. Bot still needs a live `python bot.py` chat test (with `$env:PYTHONIOENCODING="utf-8"` — emoji prints crash cp1252 consoles, see Golden Rule 6) and the staged deletion of the old `.tio.tokens.json` rides along with the first commit of this batch.
   - Sprint 0 remains: retire legacy engine, repoint `train.py`/`enjoy.py` at `arena_env.py`, retrain + add brain (heuristic/PPO) selection to the arena loop, bootstrap `tests/`.
   - Bot live-tested by owner 2026-12-15: `python bot.py` connects ("Syndicate Bot is active"), tokens/secrets no longer in new code. Batch committed on `sprint-0-cleanup` and merged to `main` per `AGENTS.md` workflow.
+
+## 2026-12-15 — Sprint 0: unify engine, brains, ASCII logging, tests (main, commits 87c9bd7 + this commit)
+- **Goal:** Roadmap Sprint 0 exit criteria — one canonical engine, a fresh PPO model that loads in the live arena, brain selection, headless-testable.
+- **Why / decisions:**
+  - Owner directed direct-to-`main` commits for this sprint (no sprint branch); `AGENTS.md` step 3 now records branch-by-default with owner-directed main commits allowed if each commit stays green.
+  - Legacy Sprint-1 engine archived to `archive/legacy-engine/` rather than deleted (zero migration value, but preserved history; its scripts remain runnable from that folder). `fighter.py`+`arena_env.py` are the only engine now, so the stale 12-dim/5-action model can never be loaded by accident.
+  - Brain selection as small dicts (`{"kind": "heuristic"}` / `{"kind": "ppo", "model": …}`) resolved in `simulate_match.py` via `brain_for_profile()` (profile `brain`/`brain_model`, CLI `--p1/--p2` override). Unloadable/missing models fall back to heuristic with a warning — a bad path must never crash a live match. Rejected: a Brain class hierarchy (overkill for two policy types at this stage).
+  - ASCII logging: stripped non-ASCII from `print()`/`set_caption` lines in canonical modules only (scripted, then whitespace-tidied); emoji in Twitch chat replies retained (unicode-safe there). This removes the cp1252 `UnicodeEncodeError` class of crashes from fighter/database/bot prints.
+  - `pytest` added as a direct dev dependency (9.2.0); tests are headless (dummy SDL) and model-free (stub policy), so CI needs no display/network/secrets.
+- **Verification:**
+  - `python -m py_compile` on all canonical modules → OK.
+  - `python -m pytest tests/ -q` → 5 passed (terminated episode + 14-dim obs, heuristic/PPO brain actions, fallbacks, factory brain defaults).
+  - `python train.py` (50k steps on `arena_env`, ~66s, 766 fps, `ep_rew_mean≈6.06` vs ≈−93 for a random-action sample episode) → `trained_models/syndicate_ppo_v1.zip` saved (gitignored).
+  - `brain_from_spec("ppo:trained_models/syndicate_ppo_v1")` loads; `choose_action` returns in-range action; `python enjoy.py --headless --episodes 1` completes an episode (PPO loses to the gatekeeper at 50k steps — expected this early).
+  - `python bot.py` live-tested by owner in the previous batch (chat connected) — unchanged behaviour, prints now ASCII.
+- **Follow-ups / risks:**
+  - Sprint 1: persisted fighter profiles + style weights actually shaping rewards (today's factory stats still derive from points/premium; `brain` defaults heuristic).
+  - Model strength: 50k-step PPO still loses to the heuristic gatekeeper; needs longer training, reward tuning, and/or self-play (Sprint 1+).
+  - Arena loop still has no result persistence/timeout (Sprint 1/3), and `simulate_match.py` remains a prototype loop, not a `MatchRunner` service.
